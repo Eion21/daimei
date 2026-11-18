@@ -5,6 +5,19 @@
 
     <!-- Read-only novel catalog -->
     <string name="novel_catalog_title">Extension repositories</string>
+    <string name="novel_repository_official">Official Daimei repository</string>
+    <string name="novel_repository_add">Add URL</string>
+    <string name="novel_repository_duplicate">This repository is already configured.</string>
+    <string name="novel_repository_fetch_error">Could not load the extension catalog from this URL.</string>
+    <string name="novel_repository_storage_error">Could not access repository settings.</string>
+    <string name="novel_repositories_refresh_error">Some catalogs could not be loaded. Pull down to try again.</string>
+    <string name="novel_extensions_available">Available novel extensions</string>
+    <string name="novel_install_permission_title">Allow installation</string>
+    <string name="novel_install_permission_message">Android needs your permission for Daimei to request extension installation. You will still confirm the installation in Android.</string>
+    <string name="novel_install_sources_title">Enable sources</string>
+    <string name="novel_install_sources_message">Allow this installed extension to run code inside Daimei for this session? Installing an extension alone does not enable its sources.</string>
+    <string name="novel_install_installed">Installed</string>
+    <string name="novel_install_failed">Could not complete extension installation.</string>
     <string name="novel_catalog_query_hint">Temporary query; no repository is saved.</string>
     <string name="novel_catalog_legacy_repository_unsupported">Legacy manga repository links are not supported.</string>
     <string name="novel_catalog_explanation">Enter an HTTPS catalog URL to request novel extension metadata. This does not add a repository or enable remote installation.</string>

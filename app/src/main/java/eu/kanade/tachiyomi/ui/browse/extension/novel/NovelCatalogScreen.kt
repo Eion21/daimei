@@ -2,19 +2,22 @@ package eu.kanade.tachiyomi.ui.browse.extension.novel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -24,7 +27,6 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.extension.novel.NovelCatalogError
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
@@ -35,7 +37,9 @@ class NovelCatalogScreen : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val viewModel = metroViewModel<NovelCatalogViewModel>()
         val state by viewModel.state.collectAsStateWithLifecycle()
-        var url by remember { mutableStateOf("") }
+        val work by viewModel.work.collectAsStateWithLifecycle()
+        var adding by rememberSaveable { mutableStateOf(false) }
+        var url by rememberSaveable { mutableStateOf("") }
 
         Scaffold(
             topBar = { scrollBehavior ->
@@ -46,59 +50,59 @@ class NovelCatalogScreen : Screen() {
                 )
             },
         ) { padding ->
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text(stringResource(MR.strings.novel_catalog_explanation))
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { if (it.length <= 2048) url = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(MR.strings.novel_catalog_url)) },
-                    singleLine = true,
-                )
-                Button(onClick = { viewModel.query(url) }, enabled = url.isNotBlank()) {
-                    Text(stringResource(MR.strings.novel_catalog_fetch))
-                }
-                when (val result = state) {
-                    NovelCatalogState.Initial -> Text(stringResource(MR.strings.novel_catalog_initial))
-                    NovelCatalogState.Loading -> Text(stringResource(MR.strings.novel_catalog_loading))
-                    is NovelCatalogState.Error -> Text(
-                        errorMessage(result.reason),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    is NovelCatalogState.Metadata -> {
-                        Text(stringResource(MR.strings.novel_catalog_origin, result.origin))
-                        Text(stringResource(MR.strings.novel_catalog_available))
-                        result.entries.forEach { entry ->
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(entry.name, style = MaterialTheme.typography.titleMedium)
-                                Text(stringResource(MR.strings.novel_catalog_package, entry.packageName))
-                                Text(
-                                    stringResource(
-                                        MR.strings.novel_catalog_version,
-                                        entry.versionName,
-                                        entry.versionCode.toString(),
-                                    ),
-                                )
-                                Text(stringResource(MR.strings.novel_catalog_api, entry.novelApi))
-                                Text(stringResource(MR.strings.novel_catalog_blocked))
+            LazyColumn(contentPadding = padding) {
+                if (work.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                items(state.configured, key = { it.url }) { repository ->
+                    ListItem(
+                        headlineContent = {
+                            Text(if (repository.official) stringResource(MR.strings.novel_repository_official) else repository.url)
+                        },
+                        trailingContent = {
+                            if (!repository.official) {
+                                TextButton(onClick = { viewModel.remove(repository) }, enabled = !work.busy) {
+                                    Text(stringResource(MR.strings.ext_remove))
+                                }
                             }
+                        },
+                    )
+                }
+                item {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { adding = true }, enabled = !work.busy) {
+                            Text(stringResource(MR.strings.novel_repository_add))
                         }
+                        if (!adding) work.error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
         }
+        if (adding) {
+            AlertDialog(
+                onDismissRequest = { if (!work.busy) adding = false },
+                title = { Text(stringResource(MR.strings.novel_repository_add)) },
+                text = {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { if (it.length <= 2048) url = it },
+                        label = { Text(stringResource(MR.strings.novel_catalog_url)) },
+                        supportingText = { work.error?.let { Text(stringResource(it)) } },
+                        isError = work.error != null,
+                        singleLine = true,
+                        enabled = !work.busy,
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { viewModel.add(url) { url = ""; adding = false } },
+                        enabled = url.isNotBlank() && !work.busy,
+                    ) { Text(stringResource(MR.strings.action_save)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { adding = false }, enabled = !work.busy) {
+                        Text(stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
     }
-}
-
-@Composable
-private fun errorMessage(reason: NovelCatalogError): String = when (reason) {
-    NovelCatalogError.URL -> stringResource(MR.strings.novel_catalog_error_url)
-    NovelCatalogError.NETWORK -> stringResource(MR.strings.novel_catalog_error_network)
-    NovelCatalogError.HTTP -> stringResource(MR.strings.novel_catalog_error_http)
-    NovelCatalogError.SIZE -> stringResource(MR.strings.novel_catalog_error_size)
-    NovelCatalogError.JSON -> stringResource(MR.strings.novel_catalog_error_json)
-    NovelCatalogError.SCHEMA -> stringResource(MR.strings.novel_catalog_error_schema)
 }

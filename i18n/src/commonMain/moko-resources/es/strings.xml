@@ -3,6 +3,19 @@
 <resources>
     <!-- Catálogo de novelas de solo consulta -->
     <string name="novel_catalog_title">Repositorios de extensiones</string>
+    <string name="novel_repository_official">Repositorio oficial de Daimei</string>
+    <string name="novel_repository_add">Añadir URL</string>
+    <string name="novel_repository_duplicate">Este repositorio ya está configurado.</string>
+    <string name="novel_repository_fetch_error">No se pudo cargar el catálogo de extensiones de esta URL.</string>
+    <string name="novel_repository_storage_error">No se pudo acceder a la configuración de repositorios.</string>
+    <string name="novel_repositories_refresh_error">No se pudieron cargar algunos catálogos. Deslizá hacia abajo para reintentar.</string>
+    <string name="novel_extensions_available">Extensiones de novelas disponibles</string>
+    <string name="novel_install_permission_title">Permitir instalación</string>
+    <string name="novel_install_permission_message">Android necesita tu permiso para que Daimei solicite la instalación de extensiones. Después vas a confirmar la instalación en Android.</string>
+    <string name="novel_install_sources_title">Habilitar fuentes</string>
+    <string name="novel_install_sources_message">¿Querés permitir que esta extensión instalada ejecute código dentro de Daimei en esta sesión? Instalarla no habilita sus fuentes.</string>
+    <string name="novel_install_installed">Instalada</string>
+    <string name="novel_install_failed">No se pudo completar la instalación de la extensión.</string>
     <string name="novel_catalog_query_hint">Consulta temporal; no se guarda ningún repositorio.</string>
     <string name="novel_catalog_legacy_repository_unsupported">Los enlaces de repositorios manga heredados no son compatibles.</string>
     <string name="novel_catalog_explanation">Introduce la URL HTTPS de un catálogo de novelas para consultar sus metadatos. La consulta es temporal, no se guarda ningún repositorio ni se habilita la instalación remota.</string>

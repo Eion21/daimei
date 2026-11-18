@@ -24,6 +24,7 @@ import eu.kanade.tachiyomi.extension.novel.NovelDistributionCatalog
 import eu.kanade.tachiyomi.extension.novel.NovelDistributionClient
 import eu.kanade.tachiyomi.extension.novel.NovelDistributionEnrollment
 import eu.kanade.tachiyomi.extension.novel.NovelDistributionEntry
+import eu.kanade.tachiyomi.extension.novel.NovelInstallNotifications
 import eu.kanade.tachiyomi.extension.novel.NovelInstallOutcome
 import eu.kanade.tachiyomi.extension.novel.NovelInstallPhase
 import eu.kanade.tachiyomi.extension.novel.NovelInteractiveInstallRuntime
@@ -34,9 +35,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.attribute.PosixFilePermissions
@@ -81,6 +84,7 @@ internal class NovelDistributionViewModel(
     val experimental: Boolean = hostBridge.controlledTestActivation && NovelAndroidInstallBridge.forQaExperiment(app).controlledTestActivation
     val publicActive: Boolean = hostBridge.publicActivationActive
     val installerActive: Boolean = hostBridge.controlledTestActivation
+    @Volatile private var liveCatalogOperation: String? = null
 
     private val enrollment = NovelDistributionEnrollment(object : NovelDistributionEnrollment.Backend {
         override fun enrollAndFetch(repositoryUrl: String): NovelDistributionCatalog {
@@ -127,6 +131,12 @@ internal class NovelDistributionViewModel(
                 state.update { it.copy(error = "RECOVERY_REQUIRED", installerActive = installerActive, publicActive = publicActive) }
             } finally {
                 state.update { it.copy(busy = false, installerActive = installerActive, publicActive = publicActive) }
+            }
+        }
+        viewModelScope.launch {
+            NovelInstallNotifications.changed.collect { operation ->
+                state.first { !it.busy }
+                if (state.value.operationId == operation) refresh()
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -217,6 +227,63 @@ internal class NovelDistributionViewModel(
                 cancellation = null
                 state.update { it.copy(progress = null, installEligible = installEligible(entry)) }
             }
+        }
+    }
+
+    /** Explicit click authorizes download and a request to Android, never execution. */
+    fun installFromOfficialCatalog(entry: NovelDistributionEntry) {
+        if (state.value.busy || pendingOperation() || !publicActive || !isOfficial(entry)) return
+        if (state.value.phase == NovelInstallPhase.RECOVERY_REQUIRED) return
+        val origin = officialCatalogArtifactOrigin(entry.url) ?: return
+        cancellation = NovelArtifactCancellation()
+        prepared = null
+        runAction {
+            try {
+                if (enrollment.install(entry, origin) == NovelDistributionEnrollment.Result.Denied) {
+                    state.update { it.copy(error = "ORIGIN_CONSENT_REQUIRED") }
+                    return@runAction
+                }
+                val (_, artifact) = prepared ?: return@runAction
+                val coordinator = NovelInteractiveInstallRuntime.get(app)
+                val outcome = coordinator.begin(artifact, entry, true)
+                liveCatalogOperation = outcome.operationId
+                updateOutcome(outcome)
+                if (outcome.phase == NovelInstallPhase.STAGED) {
+                    updateOutcome(coordinator.submit(requireNotNull(outcome.operationId)))
+                }
+            } finally {
+                cancellation = null
+                prepared = null
+                state.update { it.copy(progress = null, preparedPackage = null) }
+            }
+        }
+    }
+
+    fun isLiveCatalogOperation(operation: String?): Boolean = operation != null && liveCatalogOperation == operation
+
+    fun canInstallFromCatalog(entry: NovelDistributionEntry): Boolean =
+        publicActive && isOfficial(entry) && officialCatalogArtifactOrigin(entry.url) != null
+
+    fun onCatalogPermissionResult(operation: String) {
+        if (!isLiveCatalogOperation(operation) || state.value.phase != NovelInstallPhase.PERMISSION_REQUIRED) return
+        if (hostBridge.hasInstallPermission()) {
+            resumePermission()
+        } else {
+            cancelCatalogPermission(operation)
+        }
+    }
+
+    fun cancelCatalogPermission(operation: String) {
+        if (!isLiveCatalogOperation(operation) || state.value.phase != NovelInstallPhase.PERMISSION_REQUIRED) return
+        runAction { updateOutcome(NovelInteractiveInstallRuntime.get(app).cancel(operation)) }
+    }
+
+    /** Called only by the resumed Extensions screen for a request started by its own Install click. */
+    fun presentCatalogConfirmation(operation: String) {
+        if (isLiveCatalogOperation(operation) && state.value.operationId == operation &&
+            state.value.phase == NovelInstallPhase.PENDING_USER_ACTION
+        ) {
+            confirmAndroid()
         }
     }
 
@@ -326,4 +393,18 @@ internal class NovelDistributionViewModel(
         downloader?.close()
         super.onCleared()
     }
+}
+
+private val immutableOfficialArtifact = Regex(
+    "/Daimei-Extensions/extensions-repo/[0-9a-f]{40}/distribution/official/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\\.apk",
+)
+
+// One-click official installation does not allow catalog metadata to select a new download origin.
+internal fun officialCatalogArtifactOrigin(url: String): String? {
+    val parsed = url.toHttpUrlOrNull() ?: return null
+    if (!parsed.isHttps || parsed.host != "raw.githubusercontent.com" || parsed.port != 443 ||
+        parsed.encodedUsername.isNotEmpty() || parsed.encodedPassword.isNotEmpty() ||
+        parsed.query != null || parsed.fragment != null || !immutableOfficialArtifact.matches(parsed.encodedPath)
+    ) return null
+    return "https://raw.githubusercontent.com/"
 }

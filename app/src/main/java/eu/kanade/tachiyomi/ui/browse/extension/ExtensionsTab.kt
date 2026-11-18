@@ -14,10 +14,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.browse.ExtensionScreen
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
+import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelCatalogViewModel
+import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelCatalogInstallEffects
 import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelDistributionScreen
+import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelDistributionViewModel
+import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelExecutionDialog
+import eu.kanade.tachiyomi.ui.browse.extension.novel.novelCatalogRows
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
@@ -31,6 +37,8 @@ fun extensionsTab(
 ): TabContent {
     val navigator = LocalNavigator.currentOrThrow
     val context = LocalContext.current
+    val catalogViewModel = metroViewModel<NovelCatalogViewModel>()
+    val installViewModel = metroViewModel<NovelDistributionViewModel>()
 
     val updatesCount by extensionsViewModel.updatesCount.collectAsStateWithLifecycle()
     var privateExtensionToUninstall by remember { mutableStateOf<Extension.Installed?>(null) }
@@ -44,9 +52,24 @@ fun extensionsTab(
             repositoryLabel = stringResource(MR.strings.novel_catalog_title),
             openFilter = { navigator.push(ExtensionFilterScreen()) },
             navigate = { navigator.push(it) },
-        ) + AppBar.OverflowAction(stringResource(MR.strings.s39_title), { navigator.push(NovelDistributionScreen()) }),
+        ) + if (installViewModel.experimental) {
+            listOf(AppBar.OverflowAction(stringResource(MR.strings.s39_title), { navigator.push(NovelDistributionScreen()) }))
+        } else {
+            emptyList()
+        },
         content = { contentPadding, _ ->
             val state by extensionsViewModel.state.collectAsStateWithLifecycle()
+            val catalog by catalogViewModel.state.collectAsStateWithLifecycle()
+            val catalogWork by catalogViewModel.work.collectAsStateWithLifecycle()
+            val install by installViewModel.state.collectAsStateWithLifecycle()
+            var executionOperation by remember { mutableStateOf<String?>(null) }
+            NovelCatalogInstallEffects(installViewModel, install)
+            executionOperation?.let { operation ->
+                NovelExecutionDialog(
+                    onAccept = { installViewModel.authorizeExecution(operation, explicitConsent = true) },
+                    onClose = { executionOperation = null },
+                )
+            }
 
             BackHandler(enabled = state.searchQuery != null) {
                 extensionsViewModel.search(null)
@@ -86,7 +109,22 @@ fun extensionsTab(
                 onTrustExtension = { extensionsViewModel.trustExtension(it) },
                 onUninstallExtension = { extensionsViewModel.uninstallExtension(it) },
                 onUpdateExtension = extensionsViewModel::updateExtension,
-                onRefresh = extensionsViewModel::findAvailableExtensions,
+                onRefresh = {
+                    catalogViewModel.refresh()
+                    extensionsViewModel.findAvailableExtensions()
+                },
+                catalogVisible = true,
+                catalog = {
+                    novelCatalogRows(
+                        catalog.catalog,
+                        catalogWork,
+                        state.searchQuery,
+                        install,
+                        installViewModel::canInstallFromCatalog,
+                        installViewModel::installFromOfficialCatalog,
+                        onReviewExecution = { executionOperation = it },
+                    )
+                },
             )
 
             privateExtensionToUninstall?.let { extension ->

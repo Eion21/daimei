@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.browse.extension.novel
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
@@ -15,6 +16,7 @@ import eu.kanade.tachiyomi.extension.novel.NovelExtensionCatalog
 import eu.kanade.tachiyomi.extension.novel.NovelExtensionCatalogEntry
 import eu.kanade.tachiyomi.extension.novel.NovelDistributionEntry
 import eu.kanade.tachiyomi.extension.novel.NovelInstallPhase
+import eu.kanade.tachiyomi.extension.novel.NovelInstalledRead
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -24,6 +26,7 @@ internal fun LazyListScope.novelCatalogRows(
     work: NovelCatalogViewModel.Work,
     searchQuery: String?,
     install: NovelDistributionUiState,
+    installedFacts: Map<String, NovelInstalledRead>,
     canInstall: (NovelDistributionEntry) -> Boolean,
     onInstall: (NovelDistributionEntry) -> Unit,
     onReviewExecution: (String) -> Unit,
@@ -35,60 +38,104 @@ internal fun LazyListScope.novelCatalogRows(
     if (error != null) item(key = "novel-catalog-error") {
         Text(stringResource(error), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
     }
-    if (install.error != null && install.phase != NovelInstallPhase.CANCELLED) {
-        item(key = "novel-install-error") {
-            Text(stringResource(MR.strings.novel_install_failed), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+    val terms = searchQuery.orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
+    val groups = catalog?.entries.orEmpty()
+        .filter { row ->
+            terms.isEmpty() || terms.any {
+                row.displayName().contains(it, ignoreCase = true) || row.entry.packageName.contains(it, ignoreCase = true)
+            }
+        }
+        .distinctBy { it.repository.url to it.entry.packageName }
+        .groupBy { row -> catalogRowState(row.entry, installedFacts[row.entry.packageName]) }
+    val sections = listOf(
+        MR.strings.ext_updates_pending to groups[NovelCatalogRowState.UPDATE].orEmpty(),
+        MR.strings.ext_installed to groups[NovelCatalogRowState.INSTALLED].orEmpty(),
+        MR.strings.novel_extensions_available to run {
+            val available = groups[NovelCatalogRowState.AVAILABLE].orEmpty()
+            val blocked = groups[NovelCatalogRowState.BLOCKED].orEmpty()
+            (available + blocked).sortedBy { row -> row.displayName().lowercase() }
+        },
+    )
+    val busy = install.busy || install.phase in pendingPhases
+    sections.forEachIndexed { index, (title, rows) ->
+        if (rows.isEmpty()) return@forEachIndexed
+        item(key = "novel-section-$index") {
+            Text(
+                stringResource(title),
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.titleSmall,
+            )
+        }
+        items(rows, key = { "novel:${it.repository.url}:${it.entry.packageName}" }) { row ->
+            val status = catalogRowState(row.entry, installedFacts[row.entry.packageName])
+            val eligible = row.repository.official && canInstall(row.entry)
+            val isTarget = row.repository.official && install.catalogTarget == row.entry.packageName
+            val fraction = install.downloadFraction.takeIf { isTarget }
+            val installing = isTarget && fraction == null && (install.busy || install.phase in activeInstallPhases) &&
+                (status != NovelCatalogRowState.INSTALLED || install.phase in activeInstallPhases)
+            val failed = isTarget && install.error != null && install.phase != NovelInstallPhase.CANCELLED
+            val operation = install.operationId?.takeIf {
+                eligible && install.operationPackage == row.entry.packageName &&
+                    install.operationVersion == (installedFacts[row.entry.packageName] as? NovelInstalledRead.Present)
+                        ?.facts?.longVersionCode && install.phase in installedPhases
+            }
+            ListItem(
+                headlineContent = { Text(row.displayName()) },
+                supportingContent = {
+                    val origin = if (row.repository.official) {
+                        stringResource(MR.strings.novel_repository_official)
+                    } else {
+                        row.repository.url.toHttpUrl().host
+                    }
+                    Column {
+                        Text("$origin · ${row.entry.versionName}")
+                        if (status == NovelCatalogRowState.INSTALLED && operation != null &&
+                            install.execution != NovelDistributionExecutionConsent.Result.RECOGNIZED
+                        ) {
+                            Text(stringResource(MR.strings.novel_install_installed))
+                        }
+                        when {
+                            fraction != null -> LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                            installing -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                            failed -> Text(stringResource(MR.strings.novel_install_failed), color = MaterialTheme.colorScheme.error)
+                            status == NovelCatalogRowState.BLOCKED && row.entry.packageName in installedFacts -> {
+                                Text(stringResource(MR.strings.novel_install_identity_unavailable))
+                            }
+                        }
+                    }
+                },
+                trailingContent = {
+                    when {
+                        fraction != null -> Text(stringResource(MR.strings.ext_downloading))
+                        installing -> Text(stringResource(MR.strings.ext_installing))
+                        operation != null && status == NovelCatalogRowState.INSTALLED &&
+                            install.execution != NovelDistributionExecutionConsent.Result.RECOGNIZED -> {
+                            TextButton(onClick = { onReviewExecution(operation) }, enabled = !busy) {
+                                Text(stringResource(MR.strings.novel_install_sources_title))
+                            }
+                        }
+                        status == NovelCatalogRowState.INSTALLED -> Text(stringResource(MR.strings.novel_install_installed))
+                        eligible && status in setOf(NovelCatalogRowState.AVAILABLE, NovelCatalogRowState.UPDATE) -> {
+                            val label = when {
+                                failed -> MR.strings.action_retry
+                                status == NovelCatalogRowState.UPDATE -> MR.strings.ext_update
+                                else -> MR.strings.ext_install
+                            }
+                            TextButton(onClick = { onInstall(row.entry) }, enabled = !busy) { Text(stringResource(label)) }
+                        }
+                    }
+                },
+            )
         }
     }
-    val terms = searchQuery.orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
-    val matches = catalog?.entries.orEmpty().filter { row ->
-        terms.isEmpty() || terms.any { row.displayName().contains(it, ignoreCase = true) }
-    }
-    if (matches.isEmpty()) return
-    item(key = "novel-catalog-available") {
-        Text(
-            stringResource(MR.strings.novel_extensions_available),
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.titleSmall,
-        )
-    }
-    items(matches) { row ->
-        val eligible = row.repository.official && canInstall(row.entry)
-        val operation = install.operationId?.takeIf { install.operationPackage == row.entry.packageName && eligible }
-        val installed = operation != null && install.operationVersion == row.entry.longVersionCode &&
-            install.phase in setOf(NovelInstallPhase.INSTALLED_HELD, NovelInstallPhase.INSTALLED_UNRECOGNIZED)
-        val busy = install.busy || install.phase in setOf(
-            NovelInstallPhase.PREPARING, NovelInstallPhase.PERMISSION_REQUIRED, NovelInstallPhase.STAGED,
-            NovelInstallPhase.COMMITTING, NovelInstallPhase.PENDING_USER_ACTION, NovelInstallPhase.RECOVERY_REQUIRED,
-        )
-        ListItem(
-            headlineContent = { Text(row.displayName()) },
-            supportingContent = {
-                val origin = if (row.repository.official) {
-                    stringResource(MR.strings.novel_repository_official)
-                } else {
-                    row.repository.url.toHttpUrl().host
-                }
-                val status = if (installed) " · ${stringResource(MR.strings.novel_install_installed)}" else ""
-                Text("$origin · ${row.entry.versionName}$status")
-            },
-            trailingContent = {
-                when {
-                    installed && operation != null && install.execution != NovelDistributionExecutionConsent.Result.RECOGNIZED -> {
-                        TextButton(onClick = { onReviewExecution(operation) }, enabled = !busy) {
-                            Text(stringResource(MR.strings.novel_install_sources_title))
-                        }
-                    }
-                    !installed && eligible -> {
-                        TextButton(onClick = { onInstall(row.entry) }, enabled = !busy) {
-                            Text(stringResource(MR.strings.ext_install))
-                        }
-                    }
-                }
-            },
-        )
-    }
 }
+
+private val activeInstallPhases = setOf(
+    NovelInstallPhase.PREPARING, NovelInstallPhase.PERMISSION_REQUIRED, NovelInstallPhase.STAGED,
+    NovelInstallPhase.COMMITTING, NovelInstallPhase.PENDING_USER_ACTION,
+)
+private val pendingPhases = activeInstallPhases + NovelInstallPhase.RECOVERY_REQUIRED
+private val installedPhases = setOf(NovelInstallPhase.INSTALLED_HELD, NovelInstallPhase.INSTALLED_UNRECOGNIZED)
 
 private fun NovelExtensionCatalogEntry.displayName(): String {
     if (!repository.official) return entry.packageName

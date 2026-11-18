@@ -25,6 +25,8 @@ import eu.kanade.tachiyomi.extension.novel.NovelDistributionClient
 import eu.kanade.tachiyomi.extension.novel.NovelDistributionEnrollment
 import eu.kanade.tachiyomi.extension.novel.NovelDistributionEntry
 import eu.kanade.tachiyomi.extension.novel.NovelInstallNotifications
+import eu.kanade.tachiyomi.extension.novel.NovelInstalledPackageReader
+import eu.kanade.tachiyomi.extension.novel.NovelInstalledRead
 import eu.kanade.tachiyomi.extension.novel.NovelInstallOutcome
 import eu.kanade.tachiyomi.extension.novel.NovelInstallPhase
 import eu.kanade.tachiyomi.extension.novel.NovelInteractiveInstallRuntime
@@ -53,6 +55,8 @@ internal data class NovelDistributionUiState(
     val installed: List<NovelDistributionInstalled> = emptyList(),
     val error: String? = null,
     val progress: String? = null,
+    val catalogTarget: String? = null,
+    val downloadFraction: Float? = null,
     val preparedPackage: String? = null,
     val installEligible: Boolean = false,
     val operationId: String? = null,
@@ -103,7 +107,16 @@ internal class NovelDistributionViewModel(
             NovelArtifactDownloader(root, NovelArtifactOriginPolicy.publicHttps(setOf(approvedOrigin))).use { transfer ->
                 downloader = transfer
                 when (val result = transfer.download(entry, token) { progress ->
-                    state.update { it.copy(progress = "${progress.receivedBytes} / ${progress.expectedBytes}") }
+                    state.update {
+                        it.copy(
+                            progress = "${progress.receivedBytes} / ${progress.expectedBytes}",
+                            downloadFraction = if (it.catalogTarget == entry.packageName) {
+                                (progress.receivedBytes.toDouble() / progress.expectedBytes).toFloat().coerceIn(0f, 1f)
+                            } else {
+                                null
+                            },
+                        )
+                    }
                 }) {
                     is NovelArtifactDownloadResult.Success -> {
                         prepared = entry to result.artifact
@@ -237,6 +250,7 @@ internal class NovelDistributionViewModel(
         val origin = officialCatalogArtifactOrigin(entry.url) ?: return
         cancellation = NovelArtifactCancellation()
         prepared = null
+        state.update { it.copy(catalogTarget = entry.packageName, downloadFraction = 0f) }
         runAction {
             try {
                 if (enrollment.install(entry, origin) == NovelDistributionEnrollment.Result.Denied) {
@@ -244,6 +258,7 @@ internal class NovelDistributionViewModel(
                     return@runAction
                 }
                 val (_, artifact) = prepared ?: return@runAction
+                state.update { it.copy(downloadFraction = null) }
                 val coordinator = NovelInteractiveInstallRuntime.get(app)
                 val outcome = coordinator.begin(artifact, entry, true)
                 liveCatalogOperation = outcome.operationId
@@ -254,10 +269,16 @@ internal class NovelDistributionViewModel(
             } finally {
                 cancellation = null
                 prepared = null
-                state.update { it.copy(progress = null, preparedPackage = null) }
+                state.update { it.copy(progress = null, preparedPackage = null, downloadFraction = null) }
             }
         }
     }
+
+    suspend fun observeCatalogPackages(packageNames: Set<String>): Map<String, NovelInstalledRead> =
+        withContext(Dispatchers.IO) {
+            val reader = NovelInstalledPackageReader(app)
+            packageNames.associateWith(reader::read)
+        }
 
     fun isLiveCatalogOperation(operation: String?): Boolean = operation != null && liveCatalogOperation == operation
 

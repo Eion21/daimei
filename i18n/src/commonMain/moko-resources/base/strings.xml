@@ -18,6 +18,7 @@
     <string name="novel_install_sources_message">Allow this installed extension to run code inside Daimei for this session? Installing an extension alone does not enable its sources.</string>
     <string name="novel_install_installed">Installed</string>
     <string name="novel_install_failed">Could not complete extension installation.</string>
+    <string name="novel_install_identity_unavailable">Android could not confirm a compatible installed package.</string>
     <string name="novel_catalog_query_hint">Temporary query; no repository is saved.</string>
     <string name="novel_catalog_legacy_repository_unsupported">Legacy manga repository links are not supported.</string>
     <string name="novel_catalog_explanation">Enter an HTTPS catalog URL to request novel extension metadata. This does not add a repository or enable remote installation.</string>

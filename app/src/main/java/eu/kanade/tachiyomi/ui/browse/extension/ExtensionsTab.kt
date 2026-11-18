@@ -7,10 +7,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -25,6 +27,7 @@ import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelDistributionViewModel
 import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelExecutionDialog
 import eu.kanade.tachiyomi.ui.browse.extension.novel.novelCatalogRows
 import eu.kanade.tachiyomi.extension.model.Extension
+import eu.kanade.tachiyomi.extension.novel.NovelInstalledRead
 import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
@@ -62,6 +65,19 @@ fun extensionsTab(
             val catalog by catalogViewModel.state.collectAsStateWithLifecycle()
             val catalogWork by catalogViewModel.work.collectAsStateWithLifecycle()
             val install by installViewModel.state.collectAsStateWithLifecycle()
+            var resumeCount by remember { mutableStateOf(0) }
+            LifecycleResumeEffect(Unit) {
+                resumeCount++
+                onPauseOrDispose { }
+            }
+            val packages = remember(catalog.catalog) {
+                catalog.catalog?.entries.orEmpty().map { it.entry.packageName }.toSet()
+            }
+            val installedFacts by produceState<Map<String, NovelInstalledRead>>(
+                emptyMap(), packages, listOf(install.phase, install.installed, resumeCount),
+            ) {
+                value = installViewModel.observeCatalogPackages(packages)
+            }
             var executionOperation by remember { mutableStateOf<String?>(null) }
             NovelCatalogInstallEffects(installViewModel, install)
             executionOperation?.let { operation ->
@@ -120,6 +136,7 @@ fun extensionsTab(
                         catalogWork,
                         state.searchQuery,
                         install,
+                        installedFacts,
                         installViewModel::canInstallFromCatalog,
                         installViewModel::installFromOfficialCatalog,
                         onReviewExecution = { executionOperation = it },

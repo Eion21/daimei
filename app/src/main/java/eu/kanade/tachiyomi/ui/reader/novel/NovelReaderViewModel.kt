@@ -209,13 +209,17 @@ class NovelReaderViewModel(
         _previousChapterError.value = null
         viewModelScope.launch {
             try {
-                persistProgress(old.id, position, old.blocks)
+                if (!old.incognito) persistProgress(old.id, position, old.blocks)
                 val resolved = resolveChapter(destination.id, startAtTop = !previous && destination.read)
                 if (request != loadRequest) return@launch
                 if (resolved == null) {
                     transitionError.value = NovelChapterError(null)
                     return@launch
                 }
+                // Asking for the next chapter from the end of this one finishes it, even when the whole chapter
+                // fit on one screen and no scroll ever reported an end. Only once NEXT resolved: a failed open
+                // leaves the reader on this chapter, which is then not finished yet.
+                if (!previous && position.isEndOf(old.blocks)) complete(old)
                 publish(resolved, request)
             } catch (e: CancellationException) {
                 throw e
@@ -259,11 +263,15 @@ class NovelReaderViewModel(
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     /** Per-open lifecycle: a suspended OLD completion must never reset NEXT's history or completion guard. */
-    private class ChapterSession(val id: Long, val blocks: Int) {
-        var readStart: Instant? = Clock.System.now()
+    private class ChapterSession(val id: Long, val blocks: Int, val incognito: Boolean = false) {
+        /** Start of the reading interval not yet added to History; null while paused or not yet opened. */
+        var readStart: Instant? = null
         var historyWritten = false
         var completionClaimed = false
     }
+
+    /** Source of the reading-time clock; replaceable so tests can control elapsed time. */
+    internal var clock: () -> Instant = { Clock.System.now() }
 
     private var session: ChapterSession? = null
     private var loadRequest = 0L
@@ -276,6 +284,7 @@ class NovelReaderViewModel(
         val titles: NovelReaderTitles,
         val position: ReadingPosition,
         val navigation: NovelChapterNavigation?,
+        val incognito: Boolean,
     )
 
     /**
@@ -301,6 +310,8 @@ class NovelReaderViewModel(
     fun attach(chapterId: Long) {
         if (routeChapterId == chapterId) return
         routeChapterId = chapterId
+        // A recreated activity attaches the chapter it saved, which a retained session may already be showing.
+        if (_activeChapterId.value == chapterId) return
         load(chapterId)
     }
 
@@ -367,16 +378,21 @@ class NovelReaderViewModel(
                 downloaded,
             )
         }
-        return ResolvedChapter(chapterId, loaded, titles, restored, navigation)
+        // Same rule as the manga reader: an incognito source leaves no history and no reading progress behind.
+        val incognito = metadata?.let { (_, manga) -> getIncognitoState.await(manga.source) } ?: false
+        return ResolvedChapter(chapterId, loaded, titles, restored, navigation, incognito)
     }
 
     /** Content is the commit signal: its observers already see NEXT's position, ID, metadata and navigation. */
     private suspend fun publish(resolved: ResolvedChapter, request: Long) {
-        val opened = ChapterSession(resolved.id, resolved.content.blocks.size)
+        val opened = ChapterSession(resolved.id, resolved.content.blocks.size, resolved.incognito)
         // Same lifecycle: opening writes History, never the read flag or tracker. Finish even this write before
         // committing NEXT, so a storage exception leaves every published OLD field and its lifecycle intact.
         recordHistory(opened)
         if (request != loadRequest) return
+        // The time spent on the chapter being replaced belongs to it, not to the one opening now.
+        session?.let { flushReadTime(it) }
+        opened.readStart = clock()
         session = opened
         _position.value = resolved.position
         _titles.value = resolved.titles
@@ -442,11 +458,15 @@ class NovelReaderViewModel(
      * the same paragraph. [ReadingProgress.blockOffsetPx] stays 0: a logical position has no pixels, and only the
      * Compose layer ever knows a block's measured height.
      */
+    /** Last position written, guarded by [progressWrites]. */
+    private var lastPersisted: Pair<Long, ReadingPosition>? = null
+
     fun saveProgress(chapterId: Long, position: ReadingPosition) {
         if (!acceptsCallback(chapterId) || _isTransitioning.value) return
         val safe = position.normalized()
         val blocks = session?.blocks ?: 0
         _position.value = safe
+        if (session?.incognito == true) return
         // Start in callback order and outlive Activity/ViewModel disposal. The final non-debounced
         // sample must not be cancelled by onCleared, nor overtaken by a later storage write.
         appScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -456,6 +476,8 @@ class NovelReaderViewModel(
 
     private suspend fun persistProgress(chapterId: Long, position: ReadingPosition, blocks: Int) = progressWrites.withLock {
         val safe = position.normalized()
+        // Reopening, rotating and disposing each sample the same resting position; only a change is worth a write.
+        if (lastPersisted == chapterId to safe) return@withLock
         logcat(LogPriority.INFO) { "[novel-progress] SAVE chapter=$chapterId $safe" }
         saveReadingProgress.await(
             chapterId,
@@ -466,6 +488,7 @@ class NovelReaderViewModel(
                 percent = percentOf(safe, blocks),
             ),
         )
+        lastPersisted = chapterId to safe
     }
 
     // Only the explicit legacy capability retains standalone save/complete before its first publication.
@@ -490,15 +513,48 @@ class NovelReaderViewModel(
         viewModelScope.launch {
             if (!acceptsCallback(chapterId)) return@launch
             val completing = session ?: ChapterSession(chapterId, 0).also { session = it }
-            if (completing.id != chapterId || completing.completionClaimed) return@launch
-            // Claim before the first suspension. A delayed OLD update retains only OLD's lifecycle object.
-            completing.completionClaimed = true
-            updateChapter.await(ChapterUpdate(chapterId) { read = true })
-            recordHistory(completing)
-
-            // Outlives the reader, using the existing tracker preference/incognito/number guards.
-            appScope.launch { updateTrackChapterRead(chapterId) }
+            if (completing.id != chapterId) return@launch
+            complete(completing)
         }
+    }
+
+    /** Read flag, History and trackers for [completing], at most once per open. */
+    private suspend fun complete(completing: ChapterSession) {
+        if (completing.completionClaimed) return
+        // Claim before the first suspension. A delayed OLD update retains only OLD's lifecycle object.
+        completing.completionClaimed = true
+        updateChapter.await(ChapterUpdate(completing.id) { read = true })
+        recordHistory(completing)
+
+        // Outlives the reader, using the existing tracker preference/incognito/number guards.
+        appScope.launch { updateTrackChapterRead(completing.id) }
+    }
+
+    /** The reader left the screen: add the time read so far to History. */
+    fun pauseReading() {
+        val current = session ?: return
+        // Outlives the reader: a pause is often the last thing that happens before the activity finishes.
+        appScope.launch { flushReadTime(current) }
+    }
+
+    /** The reader is visible again: start a new reading interval for the open chapter. */
+    fun resumeReading() {
+        val current = session ?: return
+        if (current.historyWritten && current.readStart == null) current.readStart = clock()
+    }
+
+    /**
+     * Adds the interval since [ChapterSession.readStart] to the chapter's History row. History accumulates the
+     * duration on every upsert, so each interval is written once and the timer stops until [resumeReading].
+     */
+    private suspend fun flushReadTime(reading: ChapterSession) {
+        val start = reading.readStart ?: return
+        reading.readStart = null
+        if (reading.incognito) return
+        val now = clock()
+        val elapsed = (now - start).inWholeMilliseconds
+        if (elapsed <= 0) return
+        upsertHistory.await(HistoryUpdate(reading.id, now, elapsed))
     }
 
     /**
@@ -534,13 +590,11 @@ class NovelReaderViewModel(
      */
     private suspend fun recordHistory(opened: ChapterSession) {
         if (opened.historyWritten) return
-
-        val endTime = Clock.System.now()
-        val sessionReadDuration = opened.readStart?.let { (endTime - it).inWholeMilliseconds } ?: 0
-        opened.readStart = null
         opened.historyWritten = true
+        if (opened.incognito) return
 
-        upsertHistory.await(HistoryUpdate(opened.id, endTime, sessionReadDuration))
+        // The row records the open; the time read is added to it by [flushReadTime] as the reader pauses or moves on.
+        upsertHistory.await(HistoryUpdate(opened.id, clock(), 0))
     }
 
     /**
@@ -553,6 +607,10 @@ class NovelReaderViewModel(
         if (blocks <= 0) return 0f
         return ((position.blockIndex + position.blockFraction) / blocks).coerceIn(0f, 1f)
     }
+
+    /** The end position the reader reports: the last block scrolled to its full height. */
+    private fun ReadingPosition.isEndOf(blocks: Int): Boolean =
+        blocks > 0 && blockIndex == blocks - 1 && blockFraction >= 1f
 
     /** A chapter with no saved progress starts at the beginning rather than at an arbitrary offset. */
     private fun ReadingProgress?.toReadingPosition(): ReadingPosition =

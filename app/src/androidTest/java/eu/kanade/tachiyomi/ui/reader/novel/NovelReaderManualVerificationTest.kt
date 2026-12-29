@@ -416,7 +416,7 @@ class NovelReaderManualVerificationTest {
             context = instrumentation.targetContext, appScope = scope,
             getChaptersByMangaId = GetChaptersByMangaId(chapters), readerPreferences = reader,
             basePreferences = base, downloadManager = downloads,
-        )
+        ).also { it.clock = { kotlin.time.Instant.fromEpochMilliseconds(1_700_000_000_000) } }
 
         private fun document(prefix: String, count: Int) = ChapterContent(List(count) {
             ContentBlock.Paragraph("$prefix S45 paragraph $it. Alpha beta gamma. Synthetic text for human selection.")

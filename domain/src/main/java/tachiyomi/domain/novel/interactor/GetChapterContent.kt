@@ -3,6 +3,8 @@ package tachiyomi.domain.novel.interactor
 import app.novel.runtime.SourceRegistry
 import app.novel.source.api.ChapterContent
 import dev.zacsweers.metro.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -76,7 +78,11 @@ class GetChapterContent(
             ?: return miss(chapterId, "the novel it belongs to is not recoverable from the memo or the manga")
 
         val content = try {
-            source.getChapterContent(chapter.toNovelChapter(source.info.id, novelEntryId))
+            // The host network resumes on the caller, which is the reader's Main dispatcher, so without this the
+            // source would parse a whole chapter (Jsoup, PdfBox) on the UI thread.
+            withContext(Dispatchers.IO) {
+                source.getChapterContent(chapter.toNovelChapter(source.info.id, novelEntryId))
+            }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) {
                 "[novel] Source ${source.info.id} threw while fetching chapter $chapterId"

@@ -808,7 +808,7 @@ class NovelReaderInteractionTest {
     }
 
     @Test
-    fun actualHostEqualShortNextDoesNotCompleteOrTrackWithoutUserProgress() {
+    fun actualHostShortNextFinishesTheChapterItLeaves() {
         val f = HostFixture(equalContent = true, short = true)
         withActualHost(f) { _, _ ->
             awaitUi("short OLD initial end position reported") { hostMain { f.saves.any { it.first == f.oldId } } }
@@ -820,7 +820,9 @@ class NovelReaderInteractionTest {
             assertFalse(hasText(f.endLabel("Old chapter")))
             assertTrue(hasText(f.label(MR.strings.novel_no_more_chapters)))
             hostMain {
-                f.assertNoCompletion()
+                // A chapter that fits on one screen never reports a scroll to its end; asking for NEXT from there
+                // is what finishes it. NEXT's own initial end visibility still finishes nothing.
+                assertEquals(listOf(f.oldId), f.updates.map { it.id })
                 // Opening writes ONE history row by contract; initial end visibility must not add another.
                 assertEquals(listOf(f.oldId, f.nextId), f.histories.map { it.chapterId })
                 assertEquals(listOf(f.oldId, f.nextId), f.loads)
@@ -857,7 +859,8 @@ class NovelReaderInteractionTest {
                 hasText(f.endLabel("Next chapter")) && hostMain { f.saves.any { it.first == f.nextId } }
             }
             hostMain {
-                f.assertNoCompletion()
+                // NEXT finally opened from the end of the short OLD chapter, which finishes OLD (and only then).
+                assertEquals(listOf(f.oldId), f.updates.map { it.id })
                 assertEquals(3, attempts)
                 assertEquals(listOf(f.oldId, f.nextId), f.histories.map { it.chapterId })
                 val loads = f.events.withIndex().filter { it.value == "load:${f.nextId}" }
@@ -1273,7 +1276,8 @@ class NovelReaderInteractionTest {
             context = instrumentation.targetContext, appScope = appScope,
             getChaptersByMangaId = GetChaptersByMangaId(chapters), readerPreferences = reader,
             basePreferences = base, downloadManager = downloads,
-        )
+        // Reading time is real time; a fixed clock keeps a pause from adding History rows mid-assertion.
+        ).also { it.clock = { kotlin.time.Instant.fromEpochMilliseconds(1_700_000_000_000) } }
 
         fun paragraph(prefix: String, index: Int) = "$prefix isolated Host paragraph $index. Alpha beta gamma."
         fun endLabel(chapter: String) = label(MR.strings.novel_chapter_end, chapter)

@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.novel.reader.compose.NovelReaderScreen
 import app.novel.reader.compose.ReaderChapterFooter
@@ -104,8 +106,19 @@ fun NovelReaderHost(
         ).normalized()
     }
 
-    LaunchedEffect(viewModel, chapterId) {
-        viewModel.attach(chapterId)
+    // The chapter in front of the reader outlives process death through saved state: the Intent still names the
+    // chapter the reader was opened on, which after navigating is no longer the one being read.
+    var resumeChapterId by rememberSaveable(chapterId) { mutableLongStateOf(chapterId) }
+    LaunchedEffect(activeChapterId) { activeChapterId?.let { resumeChapterId = it } }
+    val attachChapterId = remember(chapterId) { resumeChapterId }
+    LaunchedEffect(viewModel, attachChapterId) {
+        viewModel.attach(attachChapterId)
+    }
+
+    // Reading time is counted while the reader is in front of the user, as the manga reader does.
+    LifecycleResumeEffect(viewModel) {
+        viewModel.resumeReading()
+        onPauseOrDispose { viewModel.pauseReading() }
     }
 
     // Publication identity, not route identity or ChapterContent equality, owns every reader session. Two

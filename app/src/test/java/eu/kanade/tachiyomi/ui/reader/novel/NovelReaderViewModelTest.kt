@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.novel
 
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.minutes
 import app.novel.reader.core.ReadingPosition
 import app.novel.runtime.SourceRegistry
 import app.novel.source.api.ChapterContent
@@ -282,7 +284,7 @@ class NovelReaderViewModelTest {
             readerPreferences = readerPreferences,
             basePreferences = basePreferences,
             downloadManager = downloadManager,
-        )
+        ).also { it.clock = { FIXED_NOW } }
     }
 
     /**
@@ -444,7 +446,8 @@ class NovelReaderViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val history = FakeHistoryRepository()
-            val viewModel = viewModel(history = history)
+            // Compared against the real clock below, so this test keeps the real one.
+            val viewModel = viewModel(history = history).also { it.clock = { Clock.System.now() } }
 
             val openedAfter = Clock.System.now()
             viewModel.load(CHAPTER_ID)
@@ -469,7 +472,8 @@ class NovelReaderViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val history = FakeHistoryRepository()
-            val viewModel = viewModel(history = history)
+            // Compared against the real clock below, so this test keeps the real one.
+            val viewModel = viewModel(history = history).also { it.clock = { Clock.System.now() } }
 
             val openedAfter = Clock.System.now()
             viewModel.load(CHAPTER_ID)
@@ -1025,6 +1029,139 @@ class NovelReaderViewModelTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun `reading time is added to History each time the reader pauses`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val history = FakeHistoryRepository()
+            var now = FIXED_NOW
+            val viewModel = viewModel(history = history).also { it.clock = { now } }
+
+            viewModel.load(CHAPTER_ID)
+            advanceUntilIdle()
+            now += 5.seconds
+            viewModel.pauseReading()
+            advanceUntilIdle()
+            now += 1.minutes // paused: not reading time
+            viewModel.resumeReading()
+            now += 3.seconds
+            viewModel.pauseReading()
+            viewModel.pauseReading() // a second pause without a resume adds nothing
+            advanceUntilIdle()
+
+            assertEquals(listOf(0L, 5_000L, 3_000L), history.updates.map { it.sessionReadDuration })
+            assertTrue(history.updates.all { it.chapterId == CHAPTER_ID })
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `an incognito source leaves no history and no reading progress`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val history = FakeHistoryRepository()
+            val progress = FakeProgressRepository(saved)
+            var now = FIXED_NOW
+            val viewModel = viewModel(
+                chapters = FakeChapterRepository(chapter(CHAPTER_ID)),
+                manga = manga(),
+                history = history,
+                progress = progress,
+                sourceManager = mockk<SourceManager>().also { manager -> coEvery { manager.get(any()) } returns null },
+                incognito = mockk<GetIncognitoState> { coEvery { await(anyNullable()) } returns true },
+            ).also { it.clock = { now } }
+
+            viewModel.load(CHAPTER_ID)
+            advanceUntilIdle()
+            viewModel.saveProgress(CHAPTER_ID, ReadingPosition(1, 0.5f))
+            now += 5.seconds
+            viewModel.pauseReading()
+            advanceUntilIdle()
+
+            assertEquals(content, viewModel.content.value, "error: ${viewModel.error.value}")
+            assertEquals(ReadingPosition(1, 0.5f), viewModel.position.value)
+            assertTrue(history.updates.isEmpty(), "incognito wrote history")
+            assertTrue(progress.saved.isEmpty(), "incognito wrote reading progress")
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `asking for NEXT from the end of a chapter finishes it`() = transitionTest {
+        val f = TransitionFixture()
+        val vm = f.vm()
+        vm.attach(CHAPTER_ID)
+        advanceUntilIdle()
+
+        vm.openNextChapter(ReadingPosition(content.blocks.lastIndex, 1f))
+        advanceUntilIdle()
+
+        assertEquals(NEXT_ID, vm.activeChapterId.value)
+        assertEquals(listOf(CHAPTER_ID), f.updates.map { it.id })
+        assertEquals(true, f.updates.single().read)
+    }
+
+    @Test
+    fun `asking for NEXT from the end does not finish the chapter when NEXT fails to open`() = transitionTest {
+        val f = TransitionFixture()
+        f.nextLoader = { null }
+        val vm = f.vm()
+        vm.attach(CHAPTER_ID)
+        advanceUntilIdle()
+
+        vm.openNextChapter(ReadingPosition(content.blocks.lastIndex, 1f))
+        advanceUntilIdle()
+
+        assertEquals(CHAPTER_ID, vm.activeChapterId.value)
+        f.assertNoCompletion()
+    }
+
+    @Test
+    fun `asking for PREVIOUS or NEXT before the end does not finish the chapter`() = transitionTest {
+        val f = TransitionFixture()
+        val vm = f.vm()
+        vm.attach(CHAPTER_ID)
+        advanceUntilIdle()
+
+        vm.openNextChapter(ReadingPosition(0, 0.5f))
+        advanceUntilIdle()
+
+        assertEquals(NEXT_ID, vm.activeChapterId.value)
+        f.assertNoCompletion()
+    }
+
+    @Test
+    fun `a recreated host attaching the navigated chapter does not reload it`() = transitionTest {
+        val f = TransitionFixture()
+        val vm = f.vm()
+        vm.attach(CHAPTER_ID)
+        advanceUntilIdle()
+        vm.openNextChapter(f.oldPosition)
+        advanceUntilIdle()
+
+        // What the host's saved state hands back after a configuration change.
+        vm.attach(NEXT_ID)
+        advanceUntilIdle()
+
+        assertEquals(NEXT_ID, vm.activeChapterId.value)
+        assertEquals(1, f.events.count { it == "load:$NEXT_ID" })
+    }
+
+    @Test
+    fun `after process death the saved chapter is the one that opens`() = transitionTest {
+        val f = TransitionFixture()
+        val vm = f.vm()
+
+        vm.attach(NEXT_ID)
+        advanceUntilIdle()
+
+        assertEquals(NEXT_ID, vm.activeChapterId.value)
+        assertEquals(f.nextContent, vm.content.value)
+        assertEquals(f.nextPosition, vm.position.value)
     }
 
     private fun assertOldPublished(vm: NovelReaderViewModel) {
@@ -1640,6 +1777,8 @@ class NovelReaderViewModelTest {
     }
 
     private companion object {
+        /** Reading time is real time; a fixed clock keeps History writes independent of how fast a test runs. */
+        val FIXED_NOW: kotlin.time.Instant = kotlin.time.Instant.fromEpochMilliseconds(1_700_000_000_000)
         const val CHAPTER_ID = 7L
         const val NEXT_ID = 8L
         const val THIRD_ID = 9L

@@ -561,6 +561,7 @@ private val Extension.NotLoaded.Reason.labelRes: StringResource?
     get() = when (this) {
         is Extension.NotLoaded.Reason.Untrusted -> MR.strings.ext_untrusted
         Extension.NotLoaded.Reason.Filtered -> MR.strings.ext_filtered
+        is Extension.NotLoaded.Reason.DuplicateSource -> MR.strings.ext_duplicate_source
         // The section header already says these aren't loaded; the dialog says why
         Extension.NotLoaded.Reason.Unsigned,
         Extension.NotLoaded.Reason.UnsupportedLibVersion,
@@ -579,6 +580,7 @@ private val Extension.NotLoaded.Reason.descriptionRes: StringResource
         Extension.NotLoaded.Reason.ContextUnavailable -> MR.strings.ext_context_unavailable_message
         Extension.NotLoaded.Reason.Malformed -> MR.strings.ext_malformed_message
         is Extension.NotLoaded.Reason.Failed -> MR.strings.ext_load_failed_message
+        is Extension.NotLoaded.Reason.DuplicateSource -> MR.strings.ext_duplicate_source_message
     }
 
 @Composable

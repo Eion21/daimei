@@ -8,6 +8,8 @@
     <string name="novel_repository_official">Official Daimei repository</string>
     <string name="novel_repository_none">No extension repositories added. Daimei includes no extensions or sources: add the URL of a repository you trust to see its extensions.</string>
     <string name="novel_repository_disclaimer">Repositories and extensions are made by third parties and are not part of Daimei. You choose what to add, and you are responsible for the content you access through them and for having the rights to it.</string>
+    <string name="ext_duplicate_source">Source conflict</string>
+    <string name="ext_duplicate_source_message">Another installed extension declares the same novel source. Loading this one would give it the other source\'s library and reading progress, so it is not loaded. If both are installed when the app starts, neither loads until you uninstall the one you don\'t want.</string>
     <string name="novel_repository_add">Add URL</string>
     <string name="novel_repository_duplicate">This repository is already configured.</string>
     <string name="novel_repository_fetch_error">Could not load the extension catalog from this URL.</string>

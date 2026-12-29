@@ -15,6 +15,9 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.api.ExtensionUpdateNotifier
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
+import eu.kanade.tachiyomi.extension.novel.NovelSourceSettlement
+import eu.kanade.tachiyomi.extension.novel.declaredNovelSourceIds
+import eu.kanade.tachiyomi.extension.novel.rejectNovelSourceConflicts
 import eu.kanade.tachiyomi.extension.util.ExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
@@ -92,6 +95,9 @@ class ExtensionManager(
     // retract the ones whose extension stopped being loaded without ever touching the sources the graph registered
     // itself (the Demo and HTTP ones). Guarded by [loadMutex], which every caller already holds.
     private val registeredNovelSourceIds = mutableSetOf<String>()
+
+    /** Which package registered each novel source id this session; see [rejectNovelSourceConflicts]. */
+    private val novelSourceOwners = mutableMapOf<String, String>()
 
     @Volatile
     private var stores = emptyList<ExtensionStore>()
@@ -194,12 +200,10 @@ class ExtensionManager(
         try {
             val extensions = ExtensionLoader.loadExtensions(context, loadedExtensionMapFlow.value)
 
-            loadedExtensionMapFlow.value = extensions
-                .filterIsInstance<Extension.Loaded>()
-                .associateBy { it.pkgName }
+            val settled = settleNovelSources(extensions.filterIsInstance<Extension.Loaded>())
+            loadedExtensionMapFlow.value = settled.loaded.associateBy { it.pkgName }
 
-            notLoadedExtensionMapFlow.value = extensions
-                .filterIsInstance<Extension.NotLoaded>()
+            notLoadedExtensionMapFlow.value = (extensions.filterIsInstance<Extension.NotLoaded>() + settled.rejected)
                 .associateBy { it.pkgName }
 
             syncNovelSources(loadedExtensionMapFlow.value.values)
@@ -408,15 +412,6 @@ class ExtensionManager(
     }
 
     /**
-     * Registers the given extension in this and the source managers.
-     *
-     * @param extension The extension to be registered.
-     */
-    private fun registerExtension(extension: Extension.Loaded) {
-        loadedExtensionMapFlow.update { it + extension }
-    }
-
-    /**
      * Makes the novel sources an extension contributes reachable from [SourceRegistry].
      *
      * A novel-source apk declares an `app.novel.source.api.NovelSource`, which the loader hands back wrapped in a
@@ -440,6 +435,21 @@ class ExtensionManager(
 
         registeredNovelSourceIds.clear()
         registeredNovelSourceIds += currentIds
+
+        novelSourceOwners.clear()
+        for (extension in extensions) {
+            declaredNovelSourceIds(extension).forEach { novelSourceOwners[it] = extension.pkgName }
+        }
+    }
+
+    /** Applies [rejectNovelSourceConflicts] against this session's owners and the app's own sources. */
+    private fun settleNovelSources(loaded: Collection<Extension.Loaded>): NovelSourceSettlement {
+        val reserved = sourceRegistry.all().mapTo(mutableSetOf()) { it.info.id } - registeredNovelSourceIds
+        return rejectNovelSourceConflicts(loaded, novelSourceOwners, reserved).also { settled ->
+            settled.rejected.forEach {
+                logcat(LogPriority.WARN) { "Extension ${it.pkgName} refused: ${it.reason}" }
+            }
+        }
     }
 
     /**
@@ -459,8 +469,12 @@ class ExtensionManager(
     private inner class InstallationListener : ExtensionInstallReceiver.Listener {
 
         override suspend fun onExtensionLoaded(extension: Extension.Loaded) = loadMutex.withLock {
-            registerExtension(extension)
-            notLoadedExtensionMapFlow.update { it - extension.pkgName }
+            val others = loadedExtensionMapFlow.value.values.filter { it.pkgName != extension.pkgName }
+            val settled = settleNovelSources(others + extension)
+            loadedExtensionMapFlow.value = settled.loaded.associateBy { it.pkgName }
+            notLoadedExtensionMapFlow.update { current ->
+                current - settled.loaded.map { it.pkgName }.toSet() + settled.rejected.associateBy { it.pkgName }
+            }
             syncNovelSources(loadedExtensionMapFlow.value.values)
             refreshStatuses()
         }
@@ -477,6 +491,12 @@ class ExtensionManager(
             unregisterExtension(pkgName)
             syncNovelSources(loadedExtensionMapFlow.value.values)
             updatePendingUpdatesCount()
+            // An extension refused for sharing a source id with this one may now load on its own.
+            val refusedForConflict = notLoadedExtensionMapFlow.value.values
+                .any { it.reason is Extension.NotLoaded.Reason.DuplicateSource }
+            if (refusedForConflict) {
+                scope.launch(Dispatchers.IO) { loadExtensions() }
+            }
         }
     }
 

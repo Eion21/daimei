@@ -120,4 +120,5 @@ private val Extension.NotLoaded.Reason.description: String
         Extension.NotLoaded.Reason.ContextUnavailable -> "Context unavailable"
         Extension.NotLoaded.Reason.Malformed -> "Malformed"
         is Extension.NotLoaded.Reason.Failed -> "Failed ($message)"
+        is Extension.NotLoaded.Reason.DuplicateSource -> "Duplicate novel source id ($sourceId)"
     }

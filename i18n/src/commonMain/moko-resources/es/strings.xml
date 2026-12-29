@@ -6,6 +6,8 @@
     <string name="novel_repository_official">Repositorio oficial de Daimei</string>
     <string name="novel_repository_none">No has añadido repositorios de extensiones. Daimei no incluye extensiones ni fuentes: añade la URL de un repositorio en el que confíes para ver sus extensiones.</string>
     <string name="novel_repository_disclaimer">Los repositorios y las extensiones son de terceros y no forman parte de Daimei. Tú eliges qué añadir y eres responsable del contenido al que accedes con ellos y de tener los derechos sobre él.</string>
+    <string name="ext_duplicate_source">Conflicto de fuente</string>
+    <string name="ext_duplicate_source_message">Otra extensión instalada declara la misma fuente de novelas. Cargar esta le daría la biblioteca y el progreso de lectura de la otra, así que no se carga. Si las dos están instaladas al abrir la app, no se carga ninguna hasta que desinstales la que no quieras.</string>
     <string name="novel_repository_add">Añadir URL</string>
     <string name="novel_repository_duplicate">Este repositorio ya está configurado.</string>
     <string name="novel_repository_fetch_error">No se pudo cargar el catálogo de extensiones de esta URL.</string>

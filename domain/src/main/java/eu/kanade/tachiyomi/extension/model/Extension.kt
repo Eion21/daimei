@@ -143,6 +143,12 @@ sealed interface Extension {
              */
             data object ContextUnavailable : Reason
 
+            /**
+             * Declares a novel source id that another installed package, or a source the app registers itself, also
+             * declares. Loading it would hand it the other source's library rows, so it is refused.
+             */
+            data class DuplicateSource(val sourceId: String) : Reason
+
             /** Threw while its classes or sources were being instantiated. */
             data class Failed(val message: String, val stackTrace: String) : Reason
         }

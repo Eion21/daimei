@@ -69,6 +69,22 @@ Remote APK download/install/update remains disabled; valid metadata does not
 promote `hostCompatible: false`. See [S38 scope and limitations](docs/s38-novel-catalog.md).
 The unified-repositories revision changes the Extensions tab, empty-state and Browse settings navigation, MainActivity legacy-link handling, base and Spanish catalog copy, and the S38 documentation. It adds a stateless navigation helper and focused tests. SettingsBrowseScreen.kt now carries its own modification notice; the earlier 114-file snapshot remains unchanged. Legacy storage, loaders, installation and trust infrastructure remain in place.
 
+## Upstream backports from Mihon 0.21.3
+
+These files take the Mihon v0.21.3 versions of its WebView fixes ("Fixed WebView crashing for sources
+that set an Origin header" and "Fixed WebView sending source headers to other sites"). They are upstream
+code, not Daimei changes, so they carry no modification notice:
+
+- `app/src/main/java/eu/kanade/tachiyomi/ui/webview/WebViewActivity.kt`
+- `app/src/main/java/eu/kanade/tachiyomi/ui/webview/WebViewViewModel.kt`
+- `core/common/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/CloudflareInterceptor.kt`
+- `core/common/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/WebViewInterceptor.kt`
+- `core/common/src/main/kotlin/eu/kanade/tachiyomi/util/system/WebViewUtil.kt`
+
+The same fix is merged by hand into the already modified
+`app/src/main/java/eu/kanade/presentation/webview/WebViewScreenContent.kt`, whose Cloudflare banner now
+explains the check instead of opening an empty link.
+
 The 114-file inventory below remains the historical accepted S37 snapshot, not a
 new inventory or a claim that S38 has been committed or published.
 

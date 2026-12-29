@@ -760,6 +760,7 @@
     <string name="library_sync_complete">La biblioteca se ha sincronizado correctamente</string>
     <string name="syncing_library">Sincronizando la biblioteca</string>
     <string name="information_cloudflare_help">Toca aquí para solucionar problemas de acceso con Cloudflare</string>
+    <string name="daimei_cloudflare_wait">El sitio está comprobando el navegador (Cloudflare). Espera a que termine la comprobación y vuelve atrás para reintentar.</string>
     <string name="download_cache_invalidated">Reconstruyendo el índice de descargas</string>
     <string name="track_activity_name">Iniciar sesión en el servicio</string>
     <string name="create_backup_file_error">No se ha podido crear un archivo de respaldo</string>

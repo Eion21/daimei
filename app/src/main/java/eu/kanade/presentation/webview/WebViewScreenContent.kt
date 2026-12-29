@@ -12,7 +12,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import cafe.adriel.voyager.core.stack.mutableStateStackOf
@@ -100,7 +98,6 @@ fun WebViewScreenContent(
     val currentWindow = windowStack.lastItemOrNull!!
     val navigator = currentWindow.navigator
 
-    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
 
     var currentUrl by remember { mutableStateOf(url) }
@@ -314,15 +311,11 @@ fun WebViewScreenContent(
                         Surface(
                             modifier = Modifier.padding(8.dp),
                         ) {
+                            // Daimei has no Cloudflare guide to link to, so the banner explains instead of opening an
+                            // empty address.
                             WarningBanner(
-                                textRes = MR.strings.information_cloudflare_help,
-                                modifier = Modifier
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable {
-                                        uriHandler.openUri(
-                                            "",
-                                        )
-                                    },
+                                textRes = MR.strings.daimei_cloudflare_wait,
+                                modifier = Modifier.clip(MaterialTheme.shapes.small),
                             )
                         }
                     }

@@ -61,6 +61,7 @@ import logcat.AndroidLogcatLogger
 import logcat.LogPriority
 import logcat.LogcatLogger
 import mihon.app.di.AppGraph
+import mihon.app.di.HostNovelNetwork
 import mihon.app.di.injekt.MetroInjektRegistrar
 import mihon.core.metro.AppCoroutineScope
 import mihon.core.metro.GraphProvider
@@ -101,6 +102,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     @Inject private lateinit var coverCache: Lazy<CoverCache>
 
     @Inject private lateinit var networkHelper: Lazy<NetworkHelper>
+
+    @Inject private lateinit var hostNovelNetwork: Lazy<HostNovelNetwork>
 
     @Inject private lateinit var sourceManager: Lazy<SourceManager>
 
@@ -229,8 +232,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 add(ImageDecoder.Factory())
                 // Fetcher.Factory
                 add(BufferedSourceFetcher.Factory())
-                add(MangaCoverFetcher.MangaCoverFactory(callFactoryLazy, coverCache, sourceManager))
-                add(MangaCoverFetcher.MangaFactory(callFactoryLazy, coverCache, sourceManager))
+                val novelNetworkLazy = lazy<HostNovelNetwork?> { hostNovelNetwork.value }
+                add(MangaCoverFetcher.MangaCoverFactory(callFactoryLazy, coverCache, sourceManager, novelNetworkLazy))
+                add(MangaCoverFetcher.MangaFactory(callFactoryLazy, coverCache, sourceManager, novelNetworkLazy))
                 add(ExtensionIconFetcher.ExtensionFactory(context))
                 add(ExtensionIconFetcher.SourceFactory(context, extensionManager))
                 // Keyer

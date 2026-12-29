@@ -98,6 +98,10 @@ into the already modified `BackupFileValidator.kt`, `MangaBackupCreator.kt`, `Ma
 in batches bounded by the novel text they carry (`RestoreBatches.kt`, new), not only by entry count, and carries the
 modification notice. `MangaBackupCreator.kt` reads a novel's text for one entry right before it is written.
 
+`app/src/main/java/eu/kanade/tachiyomi/data/coil/MangaCoverFetcher.kt` becomes a modified file (with notice): a
+cover is fetched with the client and headers of the source it belongs to through `CoverRequestSource.kt` (new),
+which adds the host novel network for novel sources and leaves manga sources as upstream had them.
+
 The 114-file inventory below remains the historical accepted S37 snapshot, not a
 new inventory or a claim that S38 has been committed or published.
 

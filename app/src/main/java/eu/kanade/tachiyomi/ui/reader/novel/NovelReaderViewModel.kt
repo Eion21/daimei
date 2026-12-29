@@ -252,6 +252,14 @@ class NovelReaderViewModel(
     /** Latest accepted logical position, also used when the retained session reattaches after rotation. */
     val position: StateFlow<ReadingPosition> = _position.asStateFlow()
 
+    private val _chapterWebUrl = MutableStateFlow<String?>(null)
+
+    /**
+     * The web page of a chapter that failed to open, offered as a way through a site check the network could not
+     * pass; null whenever there is no failure or no `http`/`https` page to offer. See [novelChapterWebUrl].
+     */
+    val chapterWebUrl: StateFlow<String?> = _chapterWebUrl.asStateFlow()
+
     private val _isLoading = MutableStateFlow(false)
 
     /**
@@ -318,6 +326,7 @@ class NovelReaderViewModel(
     fun load(chapterId: Long) {
         val request = ++loadRequest
         _error.value = null
+        _chapterWebUrl.value = null
         _nextChapterError.value = null
         _previousChapterError.value = null
         _isTransitioning.value = false
@@ -328,6 +337,7 @@ class NovelReaderViewModel(
                 if (request != loadRequest) return@launch
                 if (resolved == null) {
                     _error.value = NovelChapterError(null)
+                    offerWebPage(chapterId, request)
                     return@launch
                 }
                 publish(resolved, request)
@@ -335,6 +345,7 @@ class NovelReaderViewModel(
                 throw e
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Failed to load novel chapter $chapterId" }
+                if (request == loadRequest) offerWebPage(chapterId, request)
                 if (request == loadRequest) {
                     session = null
                     _position.value = ReadingPosition.START
@@ -348,6 +359,11 @@ class NovelReaderViewModel(
                 if (request == loadRequest) _isLoading.value = false
             }
         }
+    }
+
+    private suspend fun offerWebPage(chapterId: Long, request: Long) {
+        val url = runCatching { getChapter.await(chapterId)?.memo?.let(::novelChapterWebUrl) }.getOrNull()
+        if (request == loadRequest) _chapterWebUrl.value = url
     }
 
     /** All suspending reads finish in local state, before any published chapter field changes. */

@@ -2,6 +2,8 @@ package eu.kanade.tachiyomi.ui.reader.novel
 
 import android.content.Intent
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,6 +34,7 @@ import app.novel.reader.core.ReadingPosition
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.PreferenceScreen
+import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import mihon.app.di.appGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
@@ -69,6 +72,7 @@ fun NovelReaderHost(
     val isTransitioning by viewModel.isTransitioning.collectAsStateWithLifecycle()
     val nextChapterError by viewModel.nextChapterError.collectAsStateWithLifecycle()
     val previousChapterError by viewModel.previousChapterError.collectAsStateWithLifecycle()
+    val chapterWebUrl by viewModel.chapterWebUrl.collectAsStateWithLifecycle()
 
     // Each preference is collected on its own, the way the manga reader's settings pages do it: reading them
     // through `changes()` is what lets a font size change reflow the open chapter instead of waiting for a
@@ -113,6 +117,12 @@ fun NovelReaderHost(
     val attachChapterId = remember(chapterId) { resumeChapterId }
     LaunchedEffect(viewModel, attachChapterId) {
         viewModel.attach(attachChapterId)
+    }
+
+    // Back from the browser view, whatever it did (a site check usually leaves a cookie in the shared jar), the
+    // chapter is loaded again from the start, the way the retry action does.
+    val webViewLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        viewModel.load(viewModel.activeChapterId.value ?: attachChapterId)
     }
 
     // Reading time is counted while the reader is in front of the user, as the manga reader does.
@@ -171,7 +181,14 @@ fun NovelReaderHost(
             },
             errorReason = error?.reason,
             retryLabel = stringResource(MR.strings.action_retry),
-            onRetry = { viewModel.load(contentChapterId ?: chapterId) },
+            onRetry = { viewModel.load(contentChapterId ?: attachChapterId) },
+            webViewLabel = stringResource(MR.strings.action_open_in_web_view),
+            onOpenInWebView = chapterWebUrl?.let { url ->
+                {
+                    // Same User-Agent (the app default, as no source headers apply) and the shared cookie jar.
+                    webViewLauncher.launch(WebViewActivity.newIntent(context, url, title = titles.chapter))
+                }
+            },
             onProgress = { newPosition ->
                 // Capture the ID that produced THIS content. Never stamp a delayed old callback with the
                 // latest mutable ID; the VM also rejects callbacks whose stamped ID is no longer active.

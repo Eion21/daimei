@@ -159,6 +159,9 @@ data class ReaderChapterFooter(
  * @param chapterFooter optional scrolling end matter, excluded from selection and content progress.
  * @param onNextChapter explicit next/retry action with a synchronous, un-debounced content position sample.
  * @param onReturnToChapter dismisses a next-chapter error without reloading the current document.
+ * @param webViewLabel the label of the error state's second action, shown only together with [onOpenInWebView].
+ * @param onOpenInWebView opens the failed chapter's page in a browser view, for a site check (such as Cloudflare)
+ *   the network could not pass on its own. Null hides the action.
  * @param onProgress called with the logical position as the reader moves. When the reader reaches the bottom of
  *   the final block the reported position is the end of the content, which is how the caller learns the chapter
  *   was finished.
@@ -190,6 +193,8 @@ fun NovelReaderScreen(
     onNextChapter: (ReadingPosition) -> Unit = {},
     onReturnToChapter: () -> Unit = {},
     onPreviousChapter: (ReadingPosition) -> Unit = {},
+    webViewLabel: String = "",
+    onOpenInWebView: (() -> Unit)? = null,
 ) {
     var controlsVisible by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -351,6 +356,8 @@ fun NovelReaderScreen(
             onRetry = onRetry,
             theme = effectiveSettings.theme,
             modifier = modifier,
+            webViewLabel = webViewLabel,
+            onOpenInWebView = onOpenInWebView,
         )
 
         ReaderSurfaceState.Loading -> LoadingPlaceholder(theme = effectiveSettings.theme, modifier = modifier)
@@ -535,6 +542,8 @@ private fun ReaderErrorState(
     onRetry: () -> Unit,
     theme: ReaderTheme,
     modifier: Modifier = Modifier,
+    webViewLabel: String = "",
+    onOpenInWebView: (() -> Unit)? = null,
 ) {
     val colors = ReaderColorScheme.colorsFor(theme)
     Box(
@@ -582,6 +591,16 @@ private fun ReaderErrorState(
                 ),
             ) {
                 Text(text = retryLabel)
+            }
+
+            if (onOpenInWebView != null && webViewLabel.isNotBlank()) {
+                TextButton(
+                    onClick = onOpenInWebView,
+                    modifier = Modifier.padding(top = ERROR_SPACING),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.text),
+                ) {
+                    Text(text = webViewLabel)
+                }
             }
         }
     }

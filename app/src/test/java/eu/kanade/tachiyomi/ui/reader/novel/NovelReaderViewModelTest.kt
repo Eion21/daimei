@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.novel
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonObject
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Duration.Companion.minutes
 import app.novel.reader.core.ReadingPosition
@@ -1032,6 +1034,52 @@ class NovelReaderViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             body()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    private fun noSources() = mockk<SourceManager>().also { manager -> coEvery { manager.get(any()) } returns null }
+
+    @Test
+    fun `a chapter that fails to open offers its web page, and a retry clears it`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val content = FakeContentRepository()
+            val failing = chapter(CHAPTER_ID).copy(
+                memo = JsonObject(mapOf("novelChapterUrl" to JsonPrimitive("https://novels.invalid/c/1"))),
+            )
+            val viewModel = viewModel(content = content, chapters = FakeChapterRepository(failing), manga = manga(), sourceManager = noSources())
+
+            viewModel.load(CHAPTER_ID)
+            advanceUntilIdle()
+            assertNotNull(viewModel.error.value, "content=${viewModel.content.value} loading=${viewModel.isLoading.value}")
+            assertEquals("https://novels.invalid/c/1", viewModel.chapterWebUrl.value)
+
+            content.put(CHAPTER_ID, this@NovelReaderViewModelTest.content)
+            viewModel.load(CHAPTER_ID)
+            advanceUntilIdle()
+            assertNull(viewModel.error.value)
+            assertNull(viewModel.chapterWebUrl.value)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `a failed chapter whose page is not a web page offers nothing`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val failing = chapter(CHAPTER_ID).copy(
+                memo = JsonObject(mapOf("novelChapterUrl" to JsonPrimitive("javascript:alert(1)"))),
+            )
+            val viewModel = viewModel(content = FakeContentRepository(), chapters = FakeChapterRepository(failing), manga = manga(), sourceManager = noSources())
+
+            viewModel.load(CHAPTER_ID)
+            advanceUntilIdle()
+
+            assertNotNull(viewModel.error.value)
+            assertNull(viewModel.chapterWebUrl.value)
         } finally {
             Dispatchers.resetMain()
         }

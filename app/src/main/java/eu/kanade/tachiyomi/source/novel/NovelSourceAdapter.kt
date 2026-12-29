@@ -187,7 +187,7 @@ class NovelSourceAdapter(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val KEY_SOURCE_ID = "novelSourceId"
         const val KEY_NOVEL_ID = "novelId"
         const val KEY_URL = "novelChapterUrl"

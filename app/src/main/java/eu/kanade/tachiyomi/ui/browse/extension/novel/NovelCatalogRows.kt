@@ -31,8 +31,21 @@ internal fun LazyListScope.novelCatalogRows(
     onReviewExecution: (String) -> Unit,
     externalApprovals: Set<NovelExtensionCatalogEntry>,
     onRevokeInstallation: (NovelExtensionCatalogEntry) -> Unit,
+    noRepositories: Boolean,
+    onAddRepository: () -> Unit,
 ) {
     if (work.busy) item(key = "novel-catalog-progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+    if (noRepositories && !work.busy) item(key = "novel-catalog-empty") {
+        Column(Modifier.padding(16.dp)) {
+            Text(stringResource(MR.strings.novel_repository_none))
+            Text(
+                stringResource(MR.strings.novel_repository_disclaimer),
+                Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = onAddRepository) { Text(stringResource(MR.strings.novel_repository_add)) }
+        }
+    }
     val error = work.error ?: MR.strings.novel_repositories_refresh_error.takeIf {
         catalog?.failedRepositories?.isNotEmpty() == true
     }
@@ -153,12 +166,6 @@ private val activeInstallPhases = setOf(
 private val pendingPhases = activeInstallPhases + NovelInstallPhase.RECOVERY_REQUIRED
 private val installedPhases = setOf(NovelInstallPhase.INSTALLED_HELD, NovelInstallPhase.INSTALLED_UNRECOGNIZED)
 
-private fun NovelExtensionCatalogEntry.displayName(): String {
-    if (!repository.official) return entry.packageName
-    return when (entry.packageName) {
-        "app.novel.extension.matchanovels" -> "MatchaNovels"
-        "app.novel.extension.skynovels" -> "SkyNovels"
-        "app.novel.extension.jabrascan" -> "JabraScan"
-        else -> entry.packageName
-    }
-}
+// The app names no site: the label comes from the package the user's catalog lists.
+private fun NovelExtensionCatalogEntry.displayName(): String =
+    entry.packageName.substringAfterLast('.').replaceFirstChar { it.titlecase() }

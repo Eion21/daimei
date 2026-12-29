@@ -20,6 +20,7 @@ import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.browse.ExtensionScreen
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
+import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelCatalogScreen
 import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelCatalogViewModel
 import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelCatalogInstallEffects
 import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelDistributionScreen
@@ -160,6 +161,8 @@ fun extensionsTab(
                         onReviewExecution = { executionOperation = it },
                         externalApprovals = externalApprovals,
                         onRevokeInstallation = { revokeRow = it },
+                        noRepositories = catalog.catalog != null && catalog.configured.isEmpty(),
+                        onAddRepository = { navigator.push(NovelCatalogScreen()) },
                     )
                 },
             )

@@ -2,7 +2,10 @@ package eu.kanade.tachiyomi.extension.novel
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** One configured repository: the always-present official catalog, or an external catalog added by the user. */
+/**
+ * One repository the user added. [official] marks the known Daimei catalog URL, whose packages keep the pinned
+ * official signer check; it is never configured implicitly.
+ */
 internal data class NovelExtensionRepository(val url: String, val official: Boolean)
 
 /** A verified decoded catalog entry together with the exact configured repository it was decoded from. */
@@ -19,8 +22,9 @@ internal data class NovelExtensionCatalog(
 )
 
 /**
- * Domain configuration of novel extension repositories: the default official catalog plus user-added
- * external catalog URLs. It manages URLs and decoded catalog metadata only.
+ * Domain configuration of novel extension repositories: only catalog URLs the user added. Nothing is
+ * configured by default, so which extensions (and which content) are available is always the user's choice.
+ * It manages URLs and decoded catalog metadata only.
  *
  * This component has no install or trust authority: it never downloads, stages, trusts or installs
  * APKs, never registers signers, and never merges legacy manga extension repositories. The
@@ -29,8 +33,8 @@ internal data class NovelExtensionCatalog(
  *
  * Every external URL is enrolled through the existing [NovelDistributionEnrollment] consent and URL
  * policy gate and saved only after its catalog was fetched and strictly decoded, with every decoded
- * entry revalidated. Saved URLs are normalized; the official repository is implicit, always first
- * in [snapshot], never stored as external and never removable.
+ * entry revalidated. Saved URLs are normalized. The known official catalog URL is treated like any other:
+ * present only when the user added it, and removable.
  *
  * ## Concurrency contract
  * All methods are blocking (storage, plus network in [addExternalRepository] and
@@ -94,14 +98,13 @@ internal class NovelExtensionRepositories(
     init {
         for (raw in storage.loadExternalRepositoryUrls()) {
             val url = repositoryUrlOrNull(raw) ?: continue
-            if (url != OFFICIAL_REPOSITORY_URL) external.add(url)
+            external.add(url)
         }
     }
 
-    /** Immutable current configuration: the official repository first, then external URLs in configuration order. */
+    /** Immutable current configuration: the user-added URLs in configuration order; empty by default. */
     fun snapshot(): List<NovelExtensionRepository> = synchronized(lock) {
-        listOf(NovelExtensionRepository(OFFICIAL_REPOSITORY_URL, official = true)) +
-            external.map { NovelExtensionRepository(it, official = false) }
+        external.map(::repositoryFor)
     }
 
     /**
@@ -124,18 +127,17 @@ internal class NovelExtensionRepositories(
             // Unreachable: enrollRepository never stages and this backend refuses installs.
             NovelDistributionEnrollment.Result.Staged -> return AddResult.FetchFailed
         }
-        val repository = NovelExtensionRepository(url, official = false)
+        val repository = repositoryFor(url)
         val entries = verifiedEntries(catalog, repository) ?: return AddResult.FetchFailed
         synchronized(lock) {
-            if (url == OFFICIAL_REPOSITORY_URL || !external.add(url)) return AddResult.AlreadyConfigured
+            if (!external.add(url)) return AddResult.AlreadyConfigured
             persistOrRollBack { external.remove(url) }
         }
         return AddResult.Added(repository, entries)
     }
 
-    /** Removes one external repository by its exact configured URL. The official repository is never removable. */
+    /** Removes one configured repository by its exact configured URL, the official catalog included. */
     fun removeExternalRepository(url: String): Boolean = synchronized(lock) {
-        if (url == OFFICIAL_REPOSITORY_URL) return@synchronized false
         if (!external.remove(url)) return@synchronized false
         persistOrRollBack { external.add(url) }
         true
@@ -184,8 +186,10 @@ internal class NovelExtensionRepositories(
     }
 
     private fun isConfigured(url: String): Boolean = synchronized(lock) {
-        url == OFFICIAL_REPOSITORY_URL || external.contains(url)
+        external.contains(url)
     }
+
+    private fun repositoryFor(url: String) = NovelExtensionRepository(url, official = url == OFFICIAL_REPOSITORY_URL)
 
     /**
      * Normalized form of a valid catalog URL, or null when it violates the policy. Mirrors the
@@ -204,7 +208,10 @@ internal class NovelExtensionRepositories(
     }
 
     companion object {
-        /** Default official catalog (S2): always configured, never removable, never stored as external. */
+        /**
+         * Known URL of the Daimei extensions catalog. Recognized only so its packages keep the pinned official
+         * signer check when the user adds it; never configured by default.
+         */
         const val OFFICIAL_REPOSITORY_URL =
             "https://raw.githubusercontent.com/Daimei-Extensions/extensions-repo/main/official/s39/catalog.json"
 

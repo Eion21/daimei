@@ -57,17 +57,27 @@ class NovelCatalogScreen : Screen() {
                         headlineContent = {
                             Text(if (repository.official) stringResource(MR.strings.novel_repository_official) else repository.url)
                         },
+                        supportingContent = if (repository.official) {
+                            { Text(repository.url) }
+                        } else {
+                            null
+                        },
                         trailingContent = {
-                            if (!repository.official) {
-                                TextButton(onClick = { viewModel.remove(repository) }, enabled = !work.busy) {
-                                    Text(stringResource(MR.strings.ext_remove))
-                                }
+                            TextButton(onClick = { viewModel.remove(repository) }, enabled = !work.busy) {
+                                Text(stringResource(MR.strings.ext_remove))
                             }
                         },
                     )
                 }
                 item {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.configured.isEmpty()) {
+                            Text(stringResource(MR.strings.novel_repository_none))
+                        }
+                        Text(
+                            stringResource(MR.strings.novel_repository_disclaimer),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                         Button(onClick = { adding = true }, enabled = !work.busy) {
                             Text(stringResource(MR.strings.novel_repository_add))
                         }
@@ -81,15 +91,18 @@ class NovelCatalogScreen : Screen() {
                 onDismissRequest = { if (!work.busy) adding = false },
                 title = { Text(stringResource(MR.strings.novel_repository_add)) },
                 text = {
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { if (it.length <= 2048) url = it },
-                        label = { Text(stringResource(MR.strings.novel_catalog_url)) },
-                        supportingText = { work.error?.let { Text(stringResource(it)) } },
-                        isError = work.error != null,
-                        singleLine = true,
-                        enabled = !work.busy,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(MR.strings.novel_repository_disclaimer))
+                        OutlinedTextField(
+                            value = url,
+                            onValueChange = { if (it.length <= 2048) url = it },
+                            label = { Text(stringResource(MR.strings.novel_catalog_url)) },
+                            supportingText = { work.error?.let { Text(stringResource(it)) } },
+                            isError = work.error != null,
+                            singleLine = true,
+                            enabled = !work.busy,
+                        )
+                    }
                 },
                 confirmButton = {
                     TextButton(

@@ -63,14 +63,30 @@ internal class NovelExtensionRepositoriesTest {
         return type.cast(constructor.newInstance("forged", entries.toList())) as NovelDistributionCatalog
     }
 
-    @Test fun `official repository is always configured first and is never removable`() {
+    @Test fun `nothing is configured by default`() {
         val storage = RecordingStorage()
         val repositories = NovelExtensionRepositories(storage, RecordingFetcher())
 
-        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
         assertEquals(false, repositories.removeExternalRepository(officialUrl))
-        assertEquals(listOf(official), repositories.snapshot())
         assertEquals(emptyList<List<String>>(), storage.saved)
+    }
+
+    @Test fun `official catalog is only configured when the user adds it, and is removable`() {
+        val storage = RecordingStorage()
+        val fetcher = RecordingFetcher()
+        val catalog = decodedCatalog("app.novel.extension.example")
+        fetcher.catalogs[officialUrl] = catalog
+        val repositories = NovelExtensionRepositories(storage, fetcher)
+
+        val added = repositories.addExternalRepository(officialUrl, explicitConsent = true) as AddResult.Added
+
+        assertEquals(official, added.repository)
+        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(listOf(listOf(officialUrl)), storage.saved)
+        assertEquals(true, repositories.removeExternalRepository(officialUrl))
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
+        assertEquals(listOf(listOf(officialUrl), emptyList<String>()), storage.saved)
     }
 
     @Test fun `external repository is enrolled, verified and saved with its entries and provenance`() {
@@ -87,7 +103,7 @@ internal class NovelExtensionRepositoriesTest {
         assertSame(catalog.entries.single(), added.entries.single().entry)
         assertEquals(listOf(EXTERNAL_URL), fetcher.calls)
         assertEquals(listOf(listOf(EXTERNAL_URL)), storage.saved)
-        assertEquals(listOf(official, external), repositories.snapshot())
+        assertEquals(listOf(external), repositories.snapshot())
     }
 
     @Test fun `repository without explicit consent fetches and saves nothing`() {
@@ -100,7 +116,7 @@ internal class NovelExtensionRepositoriesTest {
 
         assertEquals(emptyList<String>(), fetcher.calls)
         assertEquals(emptyList<List<String>>(), storage.saved)
-        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
     }
 
     @Test fun `unsafe repository URLs are rejected before any fetch or storage write`() {
@@ -121,7 +137,7 @@ internal class NovelExtensionRepositoriesTest {
 
         assertEquals(emptyList<String>(), fetcher.calls)
         assertEquals(emptyList<List<String>>(), storage.saved)
-        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
     }
 
     @Test fun `already configured repository is not fetched or saved again`() {
@@ -133,11 +149,10 @@ internal class NovelExtensionRepositoriesTest {
 
         assertEquals(AddResult.AlreadyConfigured, repositories.addExternalRepository(EXTERNAL_URL, true))
         assertEquals(AddResult.AlreadyConfigured, repositories.addExternalRepository("HTTPS://REPO.EXAMPLE.ORG/catalog.json", true))
-        assertEquals(AddResult.AlreadyConfigured, repositories.addExternalRepository(officialUrl, true))
 
         assertEquals(1, fetcher.calls.size)
         assertEquals(1, storage.saved.size)
-        assertEquals(listOf(official, external), repositories.snapshot())
+        assertEquals(listOf(external), repositories.snapshot())
     }
 
     @Test fun `failed catalog fetch leaves configuration unchanged and can be retried`() {
@@ -152,7 +167,7 @@ internal class NovelExtensionRepositoriesTest {
 
         assertEquals(listOf(EXTERNAL_URL, EXTERNAL_URL), fetcher.calls)
         assertEquals(emptyList<List<String>>(), storage.saved)
-        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
     }
 
     @Test fun `catalog entry that fails revalidation is not saved`() {
@@ -168,7 +183,7 @@ internal class NovelExtensionRepositoriesTest {
 
         assertEquals(listOf(EXTERNAL_URL), fetcher.calls)
         assertEquals(emptyList<List<String>>(), storage.saved)
-        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
     }
 
     @Test fun `removal persists immediately and ignores unknown or repeated URLs`() {
@@ -179,7 +194,7 @@ internal class NovelExtensionRepositoriesTest {
         repositories.addExternalRepository(EXTERNAL_URL, true)
 
         assertEquals(true, repositories.removeExternalRepository(EXTERNAL_URL))
-        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
         assertEquals(listOf(listOf(EXTERNAL_URL), emptyList<String>()), storage.saved)
         assertEquals(false, repositories.removeExternalRepository(EXTERNAL_URL))
         assertEquals(false, repositories.removeExternalRepository("https://unknown.example.org/catalog.json"))
@@ -193,6 +208,7 @@ internal class NovelExtensionRepositoriesTest {
         fetcher.catalogs[officialUrl] = officialCatalog
         fetcher.catalogs[EXTERNAL_URL] = externalCatalog
         val repositories = NovelExtensionRepositories(storage, fetcher)
+        repositories.addExternalRepository(officialUrl, true)
         repositories.addExternalRepository(EXTERNAL_URL, true)
         fetcher.calls.clear()
 
@@ -218,6 +234,7 @@ internal class NovelExtensionRepositoriesTest {
         fetcher.catalogs[EXTERNAL_URL] = validCatalog
         fetcher.catalogs[SECOND_URL] = validCatalog
         val repositories = NovelExtensionRepositories(storage, fetcher)
+        repositories.addExternalRepository(officialUrl, true)
         repositories.addExternalRepository(EXTERNAL_URL, true)
         repositories.addExternalRepository(SECOND_URL, true)
         fetcher.failures[EXTERNAL_URL] = IOException("offline")
@@ -233,7 +250,7 @@ internal class NovelExtensionRepositoriesTest {
         assertEquals(listOf(external, second), refreshed.failedRepositories)
     }
 
-    @Test fun `stored URLs are sanitized on load and the official URL stays implicit`() {
+    @Test fun `stored URLs are sanitized on load and a stored official URL is recognized`() {
         val storage = RecordingStorage(
             listOf(
                 "https://repo.example.org/catalog.json",
@@ -247,7 +264,7 @@ internal class NovelExtensionRepositoriesTest {
         )
         val repositories = NovelExtensionRepositories(storage, RecordingFetcher())
 
-        assertEquals(listOf(official, external), repositories.snapshot())
+        assertEquals(listOf(external, official), repositories.snapshot())
         assertEquals(emptyList<List<String>>(), storage.saved)
     }
 
@@ -269,11 +286,11 @@ internal class NovelExtensionRepositoriesTest {
         }
 
         assertTrue(fetching.await(10, TimeUnit.SECONDS))
-        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
         release.countDown()
         worker.join(10_000)
         assertTrue(results[0] is AddResult.Added)
-        assertEquals(listOf(official, external), repositories.snapshot())
+        assertEquals(listOf(external), repositories.snapshot())
     }
 
     @Test fun `storage failure rolls back the in-memory configuration`() {
@@ -286,16 +303,16 @@ internal class NovelExtensionRepositoriesTest {
         assertThrows(IllegalStateException::class.java) {
             repositories.addExternalRepository(EXTERNAL_URL, explicitConsent = true)
         }
-        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
         storage.fail = false
         assertTrue(repositories.addExternalRepository(EXTERNAL_URL, explicitConsent = true) is AddResult.Added)
 
         storage.fail = true
         assertThrows(IllegalStateException::class.java) { repositories.removeExternalRepository(EXTERNAL_URL) }
-        assertEquals(listOf(official, external), repositories.snapshot())
+        assertEquals(listOf(external), repositories.snapshot())
         storage.fail = false
         assertTrue(repositories.removeExternalRepository(EXTERNAL_URL))
-        assertEquals(listOf(official), repositories.snapshot())
+        assertEquals(emptyList<NovelExtensionRepository>(), repositories.snapshot())
     }
 
     companion object {

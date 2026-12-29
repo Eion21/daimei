@@ -14,6 +14,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -25,10 +27,11 @@ import tachiyomi.data.novel.NovelMapper
 import tachiyomi.domain.backup.model.RestoredManga
 import tachiyomi.domain.backup.repository.RestoreRepository
 import tachiyomi.domain.category.interactor.GetCategories
+import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.repository.ChapterRepository
-import tachiyomi.domain.history.interactor.GetHistory
+import tachiyomi.domain.history.repository.HistoryRepository
 import tachiyomi.domain.manga.interactor.FetchInterval
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
@@ -162,7 +165,8 @@ class NovelBackupRoundTripTest {
     fun `an image manga is asked about neither positions nor content`() = runTest {
         givenNovelData(chapters = listOf(imageChapter()))
 
-        mangaBackupCreator().invoke(listOf(imageManga()), BackupOptions())
+        // Collected: the creator is a cold flow, so building it alone would ask nothing either way.
+        mangaBackupCreator().invoke(listOf(imageManga()), BackupOptions()).toList()
 
         // The whole cost of this feature on the library it was not written for: nothing.
         coVerify(exactly = 0) { readingProgressRepository.get(any()) }
@@ -183,6 +187,31 @@ class NovelBackupRoundTripTest {
 
         assertTrue(entry.chapters.isEmpty())
         assertTrue(entry.novelContents.isEmpty())
+    }
+
+    @Test
+    fun `each novel's text is read only once the entry before it was written`() = runTest {
+        val secondManga = novelManga().copy(id = MANGA_ID + 1, url = "n2")
+        val secondChapter = novelChapter(SECOND_ID, "c2").copy(mangaId = MANGA_ID + 1)
+        val events = mutableListOf<String>()
+        coEvery { chapterRepository.getChaptersByMangaIds(any()) } returns mapOf(
+            MANGA_ID to listOf(novelChapter(FIRST_ID)),
+            MANGA_ID + 1 to listOf(secondChapter),
+        )
+        coEvery { readingProgressRepository.get(any()) } returns null
+        coEvery { chapterContentRepository.getCachedChapterIdsByMangaId(MANGA_ID) } returns flowOf(setOf(FIRST_ID))
+        coEvery { chapterContentRepository.getCachedChapterIdsByMangaId(MANGA_ID + 1) } returns flowOf(setOf(SECOND_ID))
+        coEvery { chapterContentRepository.get(any()) } answers {
+            events += "read:${firstArg<Long>()}"
+            CHAPTER_CONTENT
+        }
+
+        mangaBackupCreator().invoke(listOf(novelManga(), secondManga), BackupOptions()).collect { entry ->
+            events += "write:${entry.url}:${entry.novelContents.size}"
+        }
+
+        // Both novels share a chunk; their text still never coexists in it.
+        assertEquals(listOf("read:$FIRST_ID", "write:n1:1", "read:$SECOND_ID", "write:n2:1"), events)
     }
 
     @Test
@@ -320,22 +349,26 @@ class NovelBackupRoundTripTest {
     // Helpers.
 
     private val mangaRepository = mockk<MangaRepository> {
-        coEvery { getExcludedScanlators(any()) } returns emptySet()
+        coEvery { getExcludedScanlatorsByMangaIds(any()) } returns emptyMap()
     }
 
     private val chapterRepository = mockk<ChapterRepository>()
 
     private val trackRepository = mockk<TrackRepository> {
-        coEvery { getTracksByMangaId(any()) } returns emptyList()
+        coEvery { getTracksByMangaIds(any()) } returns emptyMap()
+    }
+
+    private val categoryRepository = mockk<CategoryRepository> {
+        coEvery { getCategoriesByMangaIds(any()) } returns emptyMap()
+    }
+
+    private val historyRepository = mockk<HistoryRepository> {
+        coEvery { getHistoryByMangaIds(any()) } returns emptyMap()
     }
 
     private val getCategories = mockk<GetCategories> {
         coEvery { await(any()) } returns emptyList()
         coEvery { await() } returns emptyList()
-    }
-
-    private val getHistory = mockk<GetHistory> {
-        coEvery { await(any()) } returns emptyList()
     }
 
     private val readingProgressRepository = mockk<ReadingProgressRepository>()
@@ -355,7 +388,7 @@ class NovelBackupRoundTripTest {
         cached: Set<Long> = emptySet(),
         content: Map<Long, ChapterContent> = emptyMap(),
     ) {
-        coEvery { chapterRepository.getChapterByMangaId(any(), any()) } returns chapters
+        coEvery { chapterRepository.getChaptersByMangaIds(any()) } returns mapOf(MANGA_ID to chapters)
         chapters.forEach { coEvery { readingProgressRepository.get(it.id) } returns progress[it.id] }
         coEvery { chapterContentRepository.getCachedChapterIdsByMangaId(any()) } returns flowOf(cached)
         cached.forEach { coEvery { chapterContentRepository.get(it) } returns content[it] }
@@ -364,9 +397,9 @@ class NovelBackupRoundTripTest {
     private fun mangaBackupCreator() = MangaBackupCreator(
         mangaRepository = mangaRepository,
         chapterRepository = chapterRepository,
+        categoryRepository = categoryRepository,
+        historyRepository = historyRepository,
         trackRepository = trackRepository,
-        getCategories = getCategories,
-        getHistory = getHistory,
         readingProgressRepository = readingProgressRepository,
         chapterContentRepository = chapterContentRepository,
     )
@@ -385,8 +418,6 @@ class NovelBackupRoundTripTest {
     private suspend fun restore(entry: BackupManga): RestoredManga {
         var captured: List<RestoredManga> = emptyList()
         val restoreRepository = object : RestoreRepository {
-            override suspend fun getMangaUrlsBySourceId() = emptyMap<Long, Set<String>>()
-
             // `update` is what the caller wants changed on each entry once its chapters are in place; this phase is
             // not about it, so the fake records the entries and leaves it alone.
             override suspend fun restoreManga(

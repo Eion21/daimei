@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.backup
 
+import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
@@ -13,15 +15,27 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.source.service.SourceManager
+import java.io.ByteArrayInputStream
 
 class BackupFileValidatorTest {
 
     private val uri = mockk<Uri>()
-    private val backupDecoder = mockk<BackupDecoder>()
+    private val resolver = mockk<ContentResolver>()
+    private val context = mockk<Context> { every { contentResolver } returns resolver }
+
+    // A real decoder over the encoded backup: validation reads entries through it, not through a stub.
+    private val backupDecoder = BackupDecoder(context, ProtoBuf)
+
+    private fun serve(backup: Backup) {
+        every { resolver.openInputStream(uri) } answers {
+            ByteArrayInputStream(ProtoBuf.encodeToByteArray(Backup.serializer(), backup))
+        }
+    }
     private val sourceManager = mockk<SourceManager>()
     private val installedSource = mockk<Source>()
     private val betaStub = mockk<Source>()
@@ -41,7 +55,7 @@ class BackupFileValidatorTest {
         val trackerManager = lazy<TrackerManager> {
             error("Should not resolve TrackerManager for backup without tracking")
         }
-        every { backupDecoder.decode(uri) } returns backup()
+        serve(backup())
 
         val result = validator(trackerManager).validate(uri)
 
@@ -53,7 +67,7 @@ class BackupFileValidatorTest {
             result,
         )
         assertFalse(trackerManager.isInitialized())
-        verify(exactly = 1) { backupDecoder.decode(uri) }
+        verify(exactly = 1) { resolver.openInputStream(uri) }
     }
 
     @Test
@@ -89,7 +103,7 @@ class BackupFileValidatorTest {
                 BackupTracking(syncId = it, libraryId = 0L)
             }
         }
-        every { backupDecoder.decode(uri) } returns backup
+        serve(backup)
 
         val result = validator(trackerManager).validate(uri)
 
@@ -106,7 +120,7 @@ class BackupFileValidatorTest {
         verify(exactly = 1) { manager.get(40L) }
         verify(exactly = 1) { manager.get(999L) }
         verify(exactly = 4) { manager.get(any()) }
-        verify(exactly = 1) { backupDecoder.decode(uri) }
+        verify(exactly = 1) { resolver.openInputStream(uri) }
     }
 
     private fun backup() = Backup(

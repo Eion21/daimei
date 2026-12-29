@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.backup
 
+import kotlinx.coroutines.flow.toList
+import eu.kanade.tachiyomi.data.backup.models.Backup
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
@@ -72,7 +74,6 @@ import tachiyomi.data.track.TrackRepositoryImpl
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
-import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.FetchInterval
@@ -168,7 +169,7 @@ class NovelBackupRestoreIntegrationTest {
                 assertEquals("Production backup must be gzip", 0x1f, it.read())
                 assertEquals("Production backup must be gzip", 0x8b, it.read())
             }
-            val decoded = BackupDecoder(context, ProtoBuf).decode(backupUri)
+            val decoded = Backup(backupManga = BackupDecoder(context, ProtoBuf).decodeEntries(backupUri).toList())
             assertEquals(1, decoded.backupManga.size)
             assertEquals(2, decoded.backupManga.single().chapters.size)
             assertEquals(2, decoded.backupManga.single().history.size)
@@ -302,7 +303,7 @@ class NovelBackupRestoreIntegrationTest {
             backupPreferences = BackupPreferences(session.preferences),
             mangaRepository = session.manga,
             categoriesBackupCreator = CategoriesBackupCreator(session.getCategories),
-            mangaBackupCreator = MangaBackupCreator(session.manga, session.chapters, session.tracks, session.getCategories, GetHistory(session.history), session.progress, session.content),
+            mangaBackupCreator = MangaBackupCreator(session.manga, session.chapters, session.categories, session.history, session.tracks, session.progress, session.content),
             preferenceBackupCreator = PreferenceBackupCreator(session.sources, session.preferences),
             extensionStoresBackupCreator = ExtensionStoresBackupCreator(GetExtensionStores(session.extensionStores(context))),
             sourcesBackupCreator = SourcesBackupCreator(session.sources),

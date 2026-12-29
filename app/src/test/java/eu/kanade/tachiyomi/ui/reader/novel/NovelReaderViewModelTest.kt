@@ -164,6 +164,8 @@ class NovelReaderViewModelTest {
     }
 
     private class FakeChapterRepository(private val chapter: Chapter? = null) : ChapterRepository {
+        override suspend fun getChaptersByMangaIds(mangaIds: List<Long>): Map<Long, List<Chapter>> = emptyMap()
+
         val updates = mutableListOf<ChapterUpdate>()
 
         override suspend fun update(chapterUpdate: ChapterUpdate) {
@@ -194,6 +196,8 @@ class NovelReaderViewModelTest {
     }
 
     private class FakeMangaRepository(private val manga: Manga? = null) : MangaRepository {
+        override suspend fun getExcludedScanlatorsByMangaIds(mangaIds: List<Long>): Map<Long, List<String>> = emptyMap()
+
         override suspend fun getMangaById(id: Long): Manga = manga ?: throw NotImplementedError()
         override fun getMangaByIdAsFlow(id: Long): Flow<Manga> = emptyFlow()
         override suspend fun getMangaByUrlAndSourceId(url: String, sourceId: Long): Manga? = null
@@ -223,6 +227,8 @@ class NovelReaderViewModelTest {
     }
 
     private class FakeHistoryRepository : HistoryRepository {
+        override suspend fun getHistoryByMangaIds(mangaIds: List<Long>): Map<Long, List<History>> = emptyMap()
+
         val updates = mutableListOf<HistoryUpdate>()
 
         override suspend fun upsertHistory(historyUpdate: HistoryUpdate) {

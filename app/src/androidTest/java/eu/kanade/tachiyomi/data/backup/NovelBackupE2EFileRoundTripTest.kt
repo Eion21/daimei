@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.backup
 
+import kotlinx.coroutines.flow.toList
+import eu.kanade.tachiyomi.data.backup.models.Backup
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
@@ -74,7 +76,6 @@ import tachiyomi.data.track.TrackRepositoryImpl
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
-import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.FetchInterval
 import tachiyomi.domain.manga.interactor.GetFavorites
@@ -154,7 +155,7 @@ class NovelBackupE2EFileRoundTripTest {
             assertEquals(uri, produced)
             assertTrue(file.length() > 0)
             file.inputStream().use { assertEquals(0x1f, it.read()); assertEquals(0x8b, it.read()) }
-            val decoded = BackupDecoder(srcContext, ProtoBuf).decode(produced)
+            val decoded = Backup(backupManga = BackupDecoder(srcContext, ProtoBuf).decodeEntries(produced).toList())
             val entry = decoded.backupManga.single()
             val storedChapter = entry.chapters.single()
             val payload = entry.novelContents.single()
@@ -233,7 +234,7 @@ class NovelBackupE2EFileRoundTripTest {
         isAutoBackup = false, context = context, parser = ProtoBuf, getFavorites = GetFavorites(s.manga),
         backupPreferences = BackupPreferences(s.preferences), mangaRepository = s.manga,
         categoriesBackupCreator = CategoriesBackupCreator(s.getCategories),
-        mangaBackupCreator = MangaBackupCreator(s.manga, s.chapters, s.tracks, s.getCategories, GetHistory(s.history), s.progress, s.content),
+        mangaBackupCreator = MangaBackupCreator(s.manga, s.chapters, s.categories, s.history, s.tracks, s.progress, s.content),
         preferenceBackupCreator = PreferenceBackupCreator(s.sources, s.preferences),
         extensionStoresBackupCreator = ExtensionStoresBackupCreator(GetExtensionStores(s.extensionStores(context))),
         sourcesBackupCreator = SourcesBackupCreator(s.sources),

@@ -13,15 +13,17 @@ import eu.kanade.tachiyomi.data.backup.models.toBackupChapter
 import eu.kanade.tachiyomi.data.backup.models.toBackupTracking
 import eu.kanade.tachiyomi.ui.reader.novel.ChapterOpener
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
 import mihon.core.common.extensions.toByteArray
 import mihon.core.common.extensions.toEpochMillisOrZero
 import tachiyomi.data.backup.ContentFingerprint
-import tachiyomi.domain.category.interactor.GetCategories
+import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.repository.ChapterRepository
-import tachiyomi.domain.history.interactor.GetHistory
+import tachiyomi.domain.history.repository.HistoryRepository
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.novel.repository.ChapterContentRepository
@@ -32,69 +34,92 @@ import tachiyomi.domain.track.repository.TrackRepository
 class MangaBackupCreator(
     private val mangaRepository: MangaRepository,
     private val chapterRepository: ChapterRepository,
+    private val categoryRepository: CategoryRepository,
+    private val historyRepository: HistoryRepository,
     private val trackRepository: TrackRepository,
-    private val getCategories: GetCategories,
-    private val getHistory: GetHistory,
     private val readingProgressRepository: ReadingProgressRepository,
     private val chapterContentRepository: ChapterContentRepository,
 ) {
 
     private val json = Json
 
-    suspend operator fun invoke(mangas: List<Manga>, options: BackupOptions): List<BackupManga> {
-        return mangas.map {
-            backupManga(it, options)
+    /**
+     * Builds the entries a chunk at a time, so only one chunk's chapters are held at once.
+     *
+     * A novel's text is the exception to the chunk: it is read for one entry right before that entry is emitted,
+     * which is when the writer serializes it, and dropped right after. Reading it with the rest of the chunk would
+     * hold the text of a hundred novels at once, which is the memory spike streaming exists to avoid.
+     */
+    operator fun invoke(mangas: List<Manga>, options: BackupOptions): Flow<BackupManga> = flow {
+        mangas.chunked(CHUNK_SIZE).forEach { chunk ->
+            val (pending, chaptersByMangaId) = backupMangas(chunk, options)
+            chunk.forEachIndexed { index, manga ->
+                // The chunk lets go of the entry before it gains its text, so the text is only ever held by the
+                // entry being written.
+                val entry = checkNotNull(pending[index])
+                pending[index] = null
+                if (options.chapters) {
+                    val chaptersByUrl = entry.chapters.associateBy { it.url }
+                    novelContentsFor(manga, chaptersByMangaId[manga.id].orEmpty(), chaptersByUrl)
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { entry.novelContents = it }
+                }
+                emit(entry)
+            }
         }
     }
 
-    private suspend fun backupManga(manga: Manga, options: BackupOptions): BackupManga {
-        // Entry for this manga
-        val mangaObject = manga.toBackupManga()
+    private suspend fun backupMangas(
+        mangas: List<Manga>,
+        options: BackupOptions,
+    ): Pair<Array<BackupManga?>, Map<Long, List<Chapter>>> {
+        val mangaIds = mangas.map { it.id }
 
-        mangaObject.excludedScanlators = mangaRepository.getExcludedScanlators(manga.id).toList()
+        val excludedScanlatorsByMangaId = mangaRepository.getExcludedScanlatorsByMangaIds(mangaIds)
+        // History is backed up by chapter URL, so it needs the chapters too
+        val chaptersByMangaId = if (options.chapters || options.history) {
+            chapterRepository.getChaptersByMangaIds(mangaIds)
+        } else {
+            emptyMap()
+        }
+        val categoriesByMangaId = if (options.categories) {
+            categoryRepository.getCategoriesByMangaIds(mangaIds)
+        } else {
+            emptyMap()
+        }
+        val tracksByMangaId = if (options.tracking) trackRepository.getTracksByMangaIds(mangaIds) else emptyMap()
+        val historyByMangaId = if (options.history) historyRepository.getHistoryByMangaIds(mangaIds) else emptyMap()
 
-        if (options.chapters) {
-            // Backup all the chapters
-            val chapters = chapterRepository.getChapterByMangaId(manga.id, applyScanlatorFilter = false)
-            if (chapters.isNotEmpty()) {
+        val entries = mangas.map { manga ->
+            val mangaObject = manga.toBackupManga()
+            val chapters = chaptersByMangaId[manga.id].orEmpty()
+
+            mangaObject.excludedScanlators = excludedScanlatorsByMangaId[manga.id].orEmpty()
+
+            if (options.chapters) {
                 mangaObject.chapters = chapters.map { it.toBackupChapter().withNovelPosition(it) }
-                novelContentsFor(manga, chapters, mangaObject.chapters.associateBy { it.url })
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { mangaObject.novelContents = it }
             }
-        }
 
-        if (options.categories) {
-            // Backup categories for this manga
-            val categoriesForManga = getCategories.await(manga.id)
-            if (categoriesForManga.isNotEmpty()) {
-                mangaObject.categories = categoriesForManga.map { it.order }
+            if (options.categories) {
+                mangaObject.categories = categoriesByMangaId[manga.id].orEmpty().map { it.order }
             }
-        }
 
-        if (options.tracking) {
-            val tracks = trackRepository.getTracksByMangaId(manga.id).map { it.toBackupTracking() }
-            if (tracks.isNotEmpty()) {
-                mangaObject.tracking = tracks
+            if (options.tracking) {
+                mangaObject.tracking = tracksByMangaId[manga.id].orEmpty().map { it.toBackupTracking() }
             }
-        }
 
-        if (options.history) {
-            val historyByMangaId = getHistory.await(manga.id)
-            if (historyByMangaId.isNotEmpty()) {
-                val chapterUrlsById = chapterRepository.getChapterByMangaId(manga.id).associate { it.id to it.url }
-                val history = historyByMangaId.mapNotNull { history ->
+            if (options.history) {
+                val chapterUrlsById = chapters.associate { it.id to it.url }
+                mangaObject.history = historyByMangaId[manga.id].orEmpty().mapNotNull { history ->
                     // A chapter removed since its history was read takes that history with it
                     val url = chapterUrlsById[history.chapterId] ?: return@mapNotNull null
                     BackupHistory(url, history.readAt.toEpochMillisOrZero(), history.readDuration)
                 }
-                if (history.isNotEmpty()) {
-                    mangaObject.history = history
-                }
             }
-        }
 
-        return mangaObject
+            mangaObject
+        }
+        return entries.toTypedArray<BackupManga?>() to chaptersByMangaId
     }
 
     /**
@@ -149,6 +174,10 @@ class MangaBackupCreator(
                     )
                 }
             }
+    }
+
+    private companion object {
+        const val CHUNK_SIZE = 100
     }
 }
 

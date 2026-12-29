@@ -104,6 +104,8 @@ class GetChapterContentTest {
     }
 
     private class FakeChapterRepository(private val chapters: Map<Long, Chapter>) : ChapterRepository {
+        override suspend fun getChaptersByMangaIds(mangaIds: List<Long>): Map<Long, List<Chapter>> = emptyMap()
+
         override suspend fun getChapterById(id: Long): Chapter? = chapters[id]
         override suspend fun update(chapterUpdate: ChapterUpdate) = Unit
         override suspend fun updateAll(chapterUpdates: List<ChapterUpdate>) = Unit
@@ -127,6 +129,8 @@ class GetChapterContentTest {
 
     /** Only [getMangaById] is ever reached; the rest would mean the fallback read more than it needs. */
     private class FakeMangaRepository(private val manga: Map<Long, Manga>) : MangaRepository {
+        override suspend fun getExcludedScanlatorsByMangaIds(mangaIds: List<Long>): Map<Long, List<String>> = emptyMap()
+
         var getMangaByIdCalls = 0
             private set
 

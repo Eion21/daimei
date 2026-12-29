@@ -85,6 +85,19 @@ The same fix is merged by hand into the already modified
 `app/src/main/java/eu/kanade/presentation/webview/WebViewScreenContent.kt`, whose Cloudflare banner now
 explains the check instead of opening an empty link.
 
+The streaming backup of Mihon v0.21.3 ("Create and restore backups faster and with less memory") is
+backported the same way. These files take their v0.21.3 versions unchanged: `BackupDecoder.kt`,
+`BackupStream.kt` (new), `create/BackupCreator.kt`, `create/creators/SourcesBackupCreator.kt` (under
+`app/src/main/java/eu/kanade/tachiyomi/data/backup/`); the category, history, manga and track repository
+interfaces and implementations and `RestoreRepository.kt`; `category.sq`, `chapter.sq`, `excluded_scanlator.sq`,
+`history.sq`, `manga.sq` and `manga_track.sq`; and `BackupStreamTest.kt`. The upstream change is merged by hand
+into the already modified `BackupFileValidator.kt`, `MangaBackupCreator.kt`, `MangaRestorer.kt`,
+`ChapterRepositoryImpl.kt` and `RestoreRepositoryImpl.kt`.
+
+`app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/BackupRestorer.kt` becomes a modified file: it restores
+in batches bounded by the novel text they carry (`RestoreBatches.kt`, new), not only by entry count, and carries the
+modification notice. `MangaBackupCreator.kt` reads a novel's text for one entry right before it is written.
+
 The 114-file inventory below remains the historical accepted S37 snapshot, not a
 new inventory or a claim that S38 has been committed or published.
 

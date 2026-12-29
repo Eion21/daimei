@@ -4,7 +4,14 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import mihon.app.di.HostNovelNetwork
+import mihon.app.di.PerHostRateLimiter
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import okhttp3.Call
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -12,13 +19,10 @@ import okhttp3.Response
 import okhttp3.ResponseBody
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.io.IOException
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,7 +35,7 @@ import java.util.concurrent.TimeUnit
  * black screen, which is the regression these assertions guard.
  *
  * Failure tests mock OkHttp at its boundary ([OkHttpClient], [Call]) with real [Response] bodies.
- * Header tests use the default client against a loopback HTTP server to verify the actual wire headers.
+ * Header, cookie, timeout and rate-limit tests run against MockWebServer to verify what reaches the wire.
  */
 class HostNovelNetworkTest {
 
@@ -91,90 +95,106 @@ class HostNovelNetworkTest {
     }
 
     @Test
-    fun `default User-Agent identifies Daimei on the wire for text and byte fetches`() {
+    fun `the host User-Agent wins and Host and Cookie cannot be set, for text and byte fetches`() {
         for (fetchBytes in listOf(false, true)) {
-            val servedBody = "chapter text".toByteArray(Charsets.UTF_8)
-            LoopbackResponse(servedBody).use { server ->
-                val network = HostNovelNetwork()
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(MockResponse.Builder().code(200).body("chapter text").build())
+                val jar = MemoryCookieJar().apply { put(server.url("/"), "session=jar") }
+                val network = HostNovelNetwork(OkHttpClient.Builder().cookieJar(jar).build()) { "Browser-UA/1.0" }
+                val headers = mapOf(
+                    "uSeR-aGeNt" to "Extension-UA/1.0",
+                    "host" to "elsewhere.invalid",
+                    "Cookie" to "planted=1",
+                    "Referer" to "https://referrer.invalid/novel",
+                    "X-Novel-Test" to "caller-value",
+                )
 
+                val url = server.url("/chapter").toString()
                 if (fetchBytes) {
-                    assertArrayEquals(servedBody, runBlocking { network.fetchBytes(server.url) })
+                    runBlocking { network.fetchBytes(url, headers) }
                 } else {
-                    assertEquals("chapter text", runBlocking { network.fetch(server.url) })
+                    runBlocking { network.fetch(url, headers) }
                 }
 
-                assertEquals(
-                    listOf("Daimei-NovelExtension/1.2 (host-provided network)"),
-                    server.headerValues("User-Agent"),
-                )
+                val recorded = server.takeRequest().headers
+                assertEquals(listOf("Browser-UA/1.0"), recorded.values("User-Agent"))
+                assertEquals(listOf("${server.hostName}:${server.port}"), recorded.values("Host"))
+                assertEquals(listOf("session=jar"), recorded.values("Cookie"), "only the shared jar's cookies")
+                assertEquals(listOf("https://referrer.invalid/novel"), recorded.values("Referer"))
+                assertEquals(listOf("caller-value"), recorded.values("X-Novel-Test"))
             }
         }
     }
 
     @Test
-    fun `caller User-Agent overrides the default and additional headers reach the wire for both fetches`() {
-        for (fetchBytes in listOf(false, true)) {
-            val servedBody = "chapter text".toByteArray(Charsets.UTF_8)
-            LoopbackResponse(servedBody).use { server ->
-                val network = HostNovelNetwork()
-                val headers = mapOf("uSeR-aGeNt" to "Extension-Test/1.0", "X-Novel-Test" to "caller-value")
+    fun `cookies a site sets go to the shared jar and come back on the next request`() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(
+                MockResponse.Builder().code(200).addHeader("Set-Cookie", "clearance=ok; Path=/").body("a").build(),
+            )
+            server.enqueue(MockResponse.Builder().code(200).body("b").build())
+            val jar = MemoryCookieJar()
+            val network = HostNovelNetwork(OkHttpClient.Builder().cookieJar(jar).build()) { "Browser-UA/1.0" }
 
-                if (fetchBytes) {
-                    assertArrayEquals(servedBody, runBlocking { network.fetchBytes(server.url, headers) })
-                } else {
-                    assertEquals("chapter text", runBlocking { network.fetch(server.url, headers) })
-                }
+            runBlocking { network.fetch(server.url("/first").toString()) }
+            runBlocking { network.fetch(server.url("/second").toString()) }
 
-                assertEquals(listOf("Extension-Test/1.0"), server.headerValues("User-Agent"))
-                assertEquals(listOf("caller-value"), server.headerValues("X-Novel-Test"))
+            assertEquals(emptyList<String>(), server.takeRequest().headers.values("Cookie"))
+            assertEquals(listOf("clearance=ok"), server.takeRequest().headers.values("Cookie"))
+            assertEquals(listOf("clearance=ok"), jar.saved.map { "${it.name}=${it.value}" })
+        }
+    }
+
+    @Test
+    fun `the derived client keeps the shared jar and interceptors and leaves the shared client untouched`() {
+        val jar = MemoryCookieJar()
+        val marker = Interceptor { it.proceed(it.request()) }
+        val shared = OkHttpClient.Builder()
+            .cookieJar(jar)
+            .addInterceptor(marker)
+            .callTimeout(2, TimeUnit.MINUTES)
+            .build()
+        val limiter = PerHostRateLimiter()
+
+        val derived = HostNovelNetwork.clientFrom(shared, limiter)
+
+        assertSame(jar, derived.cookieJar)
+        assertEquals(listOf(marker, limiter), derived.interceptors)
+        assertEquals(listOf(marker), shared.interceptors, "the shared client must not gain the novel interceptors")
+        assertEquals(120_000, shared.callTimeoutMillis)
+        assertEquals(30_000, derived.connectTimeoutMillis)
+        assertEquals(30_000, derived.readTimeoutMillis)
+        assertEquals(30_000, derived.callTimeoutMillis)
+    }
+
+    @Test
+    fun `a response that never arrives in time throws instead of hanging`() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).body("late").headersDelay(2, TimeUnit.SECONDS).build())
+            val client = OkHttpClient.Builder().readTimeout(200, TimeUnit.MILLISECONDS).build()
+
+            assertThrows(IOException::class.java) {
+                runBlocking { HostNovelNetwork(client).fetch(server.url("/slow").toString()) }
             }
         }
     }
 
-    private class LoopbackResponse(body: ByteArray) : AutoCloseable {
-        private val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).apply {
-            soTimeout = 5_000
-        }
-        val url = "http://127.0.0.1:${server.localPort}/chapter"
-        private val exchange = FutureTask {
-            server.accept().use { socket ->
-                socket.soTimeout = 5_000
-                val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
-                assertEquals("GET /chapter HTTP/1.1", reader.readLine())
-                val headers = buildList {
-                    while (true) {
-                        val line = checkNotNull(reader.readLine()) { "Connection closed before HTTP headers ended" }
-                        if (line.isEmpty()) break
-                        add(line)
-                    }
-                }
-                socket.getOutputStream().apply {
-                    write(
-                        (
-                            "HTTP/1.1 200 OK\r\n" +
-                                "Content-Type: text/plain; charset=utf-8\r\n" +
-                                "Content-Length: ${body.size}\r\n" +
-                                "Connection: close\r\n\r\n"
-                            ).toByteArray(Charsets.US_ASCII),
-                    )
-                    write(body)
-                    flush()
-                }
-                headers
-            }
-        }
-        private val worker = Thread(exchange, "novel-network-loopback").apply { start() }
+    @Test
+    fun `the fourth request to one host in a second waits, through the real client`() {
+        val clock = FakeClock()
+        val limiter = PerHostRateLimiter(clock = clock::now, sleep = clock::sleep)
+        MockWebServer().use { server ->
+            server.start()
+            repeat(4) { server.enqueue(MockResponse.Builder().code(200).body("ok").build()) }
+            val network = HostNovelNetwork(OkHttpClient.Builder().addInterceptor(limiter).build()) { "UA" }
 
-        fun headerValues(name: String): List<String> = exchange.get(5, TimeUnit.SECONDS)
-            .filter { it.substringBefore(':').equals(name, ignoreCase = true) }
-            .map { it.substringAfter(':').trim() }
+            repeat(4) { runBlocking { network.fetch(server.url("/p$it").toString()) } }
 
-        override fun close() {
-            server.close()
-            worker.join(6_000)
-            assertFalse(worker.isAlive, "Loopback server thread did not finish")
-            // Surface server failures even when a client call or an assertion failed inside use.
-            exchange.get(1, TimeUnit.SECONDS)
+            assertEquals(4, server.requestCount)
+            assertEquals(listOf(1_000_000_000L), clock.sleeps)
         }
     }
 
@@ -201,4 +221,28 @@ class HostNovelNetworkTest {
         .message("test")
         .body(ResponseBody.create(null, body))
         .build()
+
+    private class MemoryCookieJar : CookieJar {
+        val saved = mutableListOf<Cookie>()
+
+        fun put(url: HttpUrl, cookie: String) {
+            saved += checkNotNull(Cookie.parse(url, cookie))
+        }
+
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            saved += cookies
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> = saved.filter { it.matches(url) }
+    }
+
+    private class FakeClock {
+        var nanos = 0L
+        val sleeps = mutableListOf<Long>()
+        fun now() = nanos
+        fun sleep(duration: Long) {
+            sleeps += duration
+            nanos += duration
+        }
+    }
 }

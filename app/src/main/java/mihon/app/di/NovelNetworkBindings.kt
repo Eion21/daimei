@@ -6,6 +6,7 @@ import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.ContributesTo
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.tachiyomi.network.NetworkHelper
 
 /**
  * Publishes the host's [NovelNetwork] so it can be injected where an extension is loaded.
@@ -18,7 +19,11 @@ import dev.zacsweers.metro.SingleIn
 @BindingContainer
 object NovelNetworkBindings {
 
+    /** One instance, so every novel source and every novel cover share one cookie jar view and one rate limit. */
     @Provides
     @SingleIn(AppScope::class)
-    fun novelNetwork(): NovelNetwork = HostNovelNetwork()
+    fun hostNovelNetwork(networkHelper: NetworkHelper): HostNovelNetwork = HostNovelNetwork(networkHelper)
+
+    @Provides
+    fun novelNetwork(host: HostNovelNetwork): NovelNetwork = host
 }

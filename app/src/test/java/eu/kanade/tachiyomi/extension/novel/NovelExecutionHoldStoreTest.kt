@@ -45,6 +45,17 @@ internal class NovelExecutionHoldStoreTest {
         assertFalse(store().permits(pkg, 7, signers(a, b)))
     }
 
+    @Test fun `checking a package with no record writes nothing to disk`() {
+        assertTrue(store().permits(pkg, 7, signers(a), false))
+        assertFalse(java.nio.file.Files.exists(temp.resolve("holds")))
+    }
+
+    @Test fun `a symlink in place of the hold directory is not read as an empty store`() {
+        val real = java.nio.file.Files.createDirectory(temp.resolve("elsewhere"))
+        java.nio.file.Files.createSymbolicLink(temp.resolve("holds"), real)
+        assertFalse(store().permits(pkg, 7, signers(a), true))
+    }
+
     @Test fun `reconciliation is not consent and grants exact current tuple only`() {
         val s = store()
         assertTrue(enroll(s))

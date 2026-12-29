@@ -88,6 +88,27 @@ internal class NovelExecutionHoldStore(
         null
     }
 
+    /**
+     * [locked] for a check that writes nothing: it neither creates the directory nor syncs its parent, which
+     * [permits] would otherwise pay on every call a source makes. With no directory there is no record at all,
+     * which answers [absent] exactly as a missing record does.
+     */
+    private fun <T> lockedRead(absent: T, f: () -> T): T? = try {
+        synchronized(localLock) {
+            val dir = directory
+            val attrs = attributes(dir) ?: return@synchronized absent
+            require(attrs.isDirectory)
+            val lockPath = dir.resolve(".lock")
+            val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW_LINKS)
+            FileChannel.open(lockPath, options, fileMode).use { channel ->
+                require(attributes(lockPath)?.isRegularFile == true)
+                channel.lock().use { f() }
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
+
     private fun path(pkg: String) = directory.resolve("${digest(pkg)}.record")
     private fun pending(pkg: String) = directory.resolve("${digest(pkg)}.pending")
     private fun read(pkg: String): Record? {
@@ -291,9 +312,8 @@ internal class NovelExecutionHoldStore(
         versionCode: Long,
         signers: NovelPackageSigners,
         isShared: Boolean,
-    ): Boolean = locked {
-        if (!validPackage(packageName)) return@locked false
-        val r = read(packageName) ?: return@locked true
+    ): Boolean = if (!validPackage(packageName)) false else lockedRead(absent = true) {
+        val r = read(packageName) ?: return@lockedRead true
         isShared && r.reconciled && epoch.leases[path(packageName).toString()] == r &&
             r.version == versionCode && signers.hasCompleteCurrent && r.signers == signers.current
     } ?: false

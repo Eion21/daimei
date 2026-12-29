@@ -62,6 +62,9 @@ class NovelSourceAdapter(
 
     override val lang: String = novelSource.info.language
 
+    /** Same label `HttpSource` gives; `getNameForMangaInfo` shows it next to the entry. */
+    override fun toString(): String = "$name (${lang.uppercase()})"
+
     /**
      * [getLatestUpdates] currently answers with the popular listing, so declaring support keeps the two paths
      * consistent. Set this to false if a source ever should not show a "Latest" tab at all.

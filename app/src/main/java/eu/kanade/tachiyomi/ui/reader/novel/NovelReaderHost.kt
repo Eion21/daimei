@@ -262,7 +262,7 @@ private fun NovelReaderSettings(preferences: NovelReaderPreferences, followSyste
             ),
             Preference.PreferenceItem.SwitchPreference(
                 preference = preferences.followSystemTheme,
-                title = stringResource(MR.strings.theme_system),
+                title = stringResource(MR.strings.novel_reader_follow_system_theme),
             ),
             Preference.PreferenceItem.ListPreference(
                 preference = preferences.theme,

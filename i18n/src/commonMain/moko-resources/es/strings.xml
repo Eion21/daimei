@@ -318,6 +318,18 @@
     <string name="novel_next_chapter_load_error">No se pudo cargar el siguiente capítulo</string>
     <string name="novel_return_to_chapter">Volver al capítulo actual</string>
     <string name="novel_reader_interactions">Toca la mitad superior para mostrar u ocultar los controles. Mantén pulsado el texto para seleccionar, copiar o compartir. Arrastra para ampliar la selección entre párrafos. Al final, usa el pie para abrir el siguiente capítulo.</string>
+    <string name="novel_reader_controls">Controles del lector</string>
+    <string name="novel_reader_font">Fuente</string>
+    <string name="novel_reader_serif">Con serifa</string>
+    <string name="novel_reader_sans_serif">Sin serifa</string>
+    <string name="novel_reader_monospace">Monoespaciada</string>
+    <string name="novel_reader_font_size">Tamaño de letra (sp)</string>
+    <string name="novel_reader_line_height">Interlineado</string>
+    <string name="novel_reader_margin">Márgenes horizontales (dp)</string>
+    <string name="novel_reader_width">Ancho máximo del texto (dp)</string>
+    <string name="novel_reader_sepia">Sepia</string>
+    <string name="novel_reader_follow_system_theme">Usar el tema del sistema</string>
+    <string name="read_progress_percent">Leído: %1$d%%</string>
     <string name="migration_dialog_what_to_include">Elige qué datos incluir</string>
     <string name="pref_double_tap_anim_speed">Velocidad de animación de doble toque</string>
     <string name="pager_viewer">Por páginas</string>
@@ -400,7 +412,7 @@
     <string name="licenses">Licencias de código abierto</string>
     <string name="website">Página web</string>
     <string name="label_downloaded_only">Sólo ya descargados</string>
-    <string name="recent_manga_time">Caps. %1$s-%2$s</string>
+    <string name="recent_manga_time">Cap. %1$s - %2$s</string>
     <string name="restoring_backup_canceled">Se ha cancelado la restauración</string>
     <string name="restoring_backup_error">Ha fallado la restauración de la copia de respaldo</string>
     <string name="restore_in_progress">La restauración ya está en curso</string>

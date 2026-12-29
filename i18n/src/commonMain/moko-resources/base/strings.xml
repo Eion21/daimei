@@ -939,6 +939,7 @@
     <string name="novel_reader_margin">Horizontal margins (dp)</string>
     <string name="novel_reader_width">Maximum text width (dp)</string>
     <string name="novel_reader_sepia">Sepia</string>
+    <string name="novel_reader_follow_system_theme">Follow system theme</string>
     <string name="page_list_empty_error">No pages found</string>
     <string name="loader_not_implemented_error">Source not found</string>
 

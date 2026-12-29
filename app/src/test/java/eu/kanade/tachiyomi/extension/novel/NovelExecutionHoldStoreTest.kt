@@ -238,7 +238,7 @@ internal class NovelExecutionHoldStoreTest {
         }
     }
 
-    @Test fun `actual barrier and production gate deny class construction and process restart`() {
+    @Test fun `actual barrier and production gate allow only the granted tuple, also after a restart`() {
         fun hash(
             s: String,
         ) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -288,14 +288,20 @@ internal class NovelExecutionHoldStoreTest {
         assertEquals(ExtensionGateDecision.UNTRUSTED, gate(correct, true, NovelExecutionEpoch()))
         s.onFaultPoint = {}
         assertTrue(s.grantExecution("op", actual, true))
+        // The record itself stays DENY; the grant is its own file.
         assertEquals(1, record.readBytes().last().toInt())
-        assertEquals(ExtensionGateDecision.UNTRUSTED, gate(correct, true, NovelExecutionEpoch()))
         assertEquals(ExtensionGateDecision.UNTRUSTED, gate(info(8, "new", "old"), true))
         assertEquals(ExtensionGateDecision.UNTRUSTED, gate(info(7, "old", "new"), true))
         assertEquals(ExtensionGateDecision.UNTRUSTED, gate(correct, false))
         assertEquals(0, constructions)
         assertEquals(ExtensionGateDecision.ALLOWED, gate(correct, true))
-        assertEquals(1, constructions)
+        // A new process: the durable grant, bound to the same tuple and install stamp, still allows it.
+        assertEquals(ExtensionGateDecision.ALLOWED, gate(correct, true, NovelExecutionEpoch()))
+        assertEquals(2, constructions)
+        // A reinstall (new lastUpdateTime) of the very same version and signers is not the granted binary.
+        val reinstalled = info(7, "new", "old").apply { lastUpdateTime = 99 }
+        assertEquals(ExtensionGateDecision.UNTRUSTED, gate(reinstalled, true, NovelExecutionEpoch()))
+        assertEquals(2, constructions)
     }
 
     @Test fun `legacy serialized grant cannot authorize new process`() {
@@ -326,5 +332,75 @@ internal class NovelExecutionHoldStoreTest {
         val bad = temp.resolve("not-a-directory").toFile().apply { writeText("keep") }
         assertFalse(NovelExecutionHoldStore(bad).permits(pkg, 7, signers(a, b)))
         assertEquals("keep", bad.readText())
+    }
+    @Test fun `a durable grant survives a restart for the exact tuple only`() {
+        val s = store()
+        assertTrue(enroll(s))
+        assertTrue(s.reconcile("op", facts()))
+        assertTrue(s.grantExecution("op", facts().copy(installedAt = 1234), true))
+
+        val restarted = NovelExecutionHoldStore(temp.resolve("holds").toFile(), NovelExecutionEpoch())
+        assertTrue(restarted.permits(pkg, 7, signers(a, b), true, installedAt = 1234))
+        assertFalse(restarted.permits(pkg, 7, signers(a, b), true, installedAt = 1235), "reinstalled binary")
+        assertFalse(restarted.permits(pkg, 7, signers(a), true, installedAt = 1234), "changed signer set")
+        assertFalse(restarted.permits(pkg, 8, signers(a, b), true, installedAt = 1234), "other version")
+        assertFalse(restarted.permits(pkg, 7, signers(a, b), false, installedAt = 1234), "private copy")
+        assertFalse(restarted.permits(pkg, 7, signers(a, b), true, installedAt = null), "no stamp, no lease")
+    }
+
+    @Test fun `revocation, uninstall and a signer-checked update remove the durable grant`() {
+        fun granted(): NovelExecutionHoldStore {
+            val s = store()
+            assertTrue(enroll(s))
+            assertTrue(s.reconcile("op", facts()))
+            assertTrue(s.grantExecution("op", facts().copy(installedAt = 5), true))
+            return s
+        }
+        fun allowedAfterRestart() =
+            NovelExecutionHoldStore(temp.resolve("holds").toFile(), NovelExecutionEpoch()).permits(pkg, 7, signers(a, b), true, 5)
+
+        assertTrue(granted().revokeExecution(pkg, 7))
+        assertFalse(allowedAfterRestart())
+
+        assertTrue(granted().forgetUninstalled(pkg))
+        assertFalse(allowedAfterRestart())
+
+        // An update from the same publisher re-enrolls and needs a fresh grant.
+        val s = granted()
+        assertTrue(s.enroll("op2", pkg, 8, setOf(a, b), "d".repeat(64)))
+        assertFalse(NovelExecutionHoldStore(temp.resolve("holds").toFile(), NovelExecutionEpoch()).permits(pkg, 8, signers(a, b), true, 5))
+    }
+
+    @Test fun `an edited, copied or keyless grant is no grant`() {
+        val s = store()
+        assertTrue(enroll(s))
+        assertTrue(s.reconcile("op", facts()))
+        assertTrue(s.grantExecution("op", facts().copy(installedAt = 5), true))
+        val holds = temp.resolve("holds").toFile()
+        val grant = holds.listFiles()!!.single { it.name.endsWith(".grant") }
+        fun allowed() = NovelExecutionHoldStore(holds, NovelExecutionEpoch()).permits(pkg, 7, signers(a, b), true, 5)
+        assertTrue(allowed())
+
+        val original = grant.readBytes()
+        grant.writeBytes(original.copyOf().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() })
+        assertFalse(allowed(), "edited tag")
+        grant.writeBytes(original)
+        assertTrue(allowed())
+
+        // The same grant under another key, as a copy onto another install would have.
+        holds.resolve("grant.key").writeBytes(ByteArray(32) { 7 })
+        assertFalse(allowed(), "other key")
+        holds.resolve("grant.key").delete()
+        assertFalse(allowed(), "no key")
+    }
+
+    @Test fun `a grant whose own write fails leaves no durable authority`() {
+        val s = store()
+        assertTrue(enroll(s))
+        assertTrue(s.reconcile("op", facts()))
+        s.onFaultPoint = { if (it == "grant") throw java.io.IOException(it) }
+        assertFalse(s.grantExecution("op", facts().copy(installedAt = 5), true))
+        assertFalse(NovelExecutionHoldStore(temp.resolve("holds").toFile(), NovelExecutionEpoch()).permits(pkg, 7, signers(a, b), true, 5))
+        assertFalse(s.permits(pkg, 7, signers(a, b), true, 5), "no lease either")
     }
 }

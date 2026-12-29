@@ -66,6 +66,7 @@ private fun androidLookup(context: Context, sdk: Int, packageName: String): Nove
             info.versionName ?: "",
             signers,
             split = !info.splitNames.isNullOrEmpty(),
+            installedAt = info.lastUpdateTime,
         ),
     )
 } catch (_: PackageManager.NameNotFoundException) {

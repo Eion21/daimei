@@ -488,6 +488,8 @@ class ExtensionManager(
 
         override suspend fun onPackageUninstalled(pkgName: String) = loadMutex.withLock {
             ExtensionLoader.uninstallPrivateExtension(context, pkgName)
+            // A reinstall of the same package must ask for execution consent again.
+            NovelExecutionBarrier.store(context).forgetUninstalled(pkgName)
             unregisterExtension(pkgName)
             syncNovelSources(loadedExtensionMapFlow.value.values)
             updatePendingUpdatesCount()

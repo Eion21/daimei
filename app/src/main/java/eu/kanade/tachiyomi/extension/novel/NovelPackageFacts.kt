@@ -29,6 +29,8 @@ internal data class NovelInstalledPackageFacts(
     val signers: NovelPackageSigners,
     val origin: NovelInstallOrigin = NovelInstallOrigin.SHARED,
     val split: Boolean = false,
+    /** `PackageInfo.lastUpdateTime`: changes on every install, update and reinstall of the package. */
+    val installedAt: Long = 0,
 )
 
 internal sealed interface NovelInstalledRead {
@@ -84,8 +86,12 @@ internal interface NovelExecutionHolds {
 
     fun grantExecution(operationId: String, installed: NovelInstalledPackageFacts, explicitConsent: Boolean): Boolean
 
-    fun permits(packageName: String, versionCode: Long, signers: NovelPackageSigners): Boolean
+    /** [installedAt] is the package's `lastUpdateTime`; without it only this process's lease can permit. */
+    fun permits(packageName: String, versionCode: Long, signers: NovelPackageSigners, installedAt: Long? = null): Boolean
 
-    /** Revoke the process-local execution lease for an exact managed package/version. The durable record stays DENY. */
+    /** Drop the durable grant of an uninstalled package; the record stays and keeps it denied. */
+    fun forgetUninstalled(packageName: String): Boolean
+
+    /** Revoke the lease and the durable grant for an exact managed package/version. The durable record stays DENY. */
     fun revokeExecution(packageName: String, versionCode: Long): Boolean
 }

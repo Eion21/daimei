@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.extension.novel.NovelExtensionCatalog
 import eu.kanade.tachiyomi.extension.novel.NovelExtensionCatalogEntry
-import eu.kanade.tachiyomi.extension.novel.NovelDistributionEntry
 import eu.kanade.tachiyomi.extension.novel.NovelInstallPhase
 import eu.kanade.tachiyomi.extension.novel.NovelInstalledRead
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -27,9 +26,11 @@ internal fun LazyListScope.novelCatalogRows(
     searchQuery: String?,
     install: NovelDistributionUiState,
     installedFacts: Map<String, NovelInstalledRead>,
-    canInstall: (NovelDistributionEntry) -> Boolean,
-    onInstall: (NovelDistributionEntry) -> Unit,
+    canInstall: (NovelExtensionCatalogEntry) -> Boolean,
+    onInstall: (NovelExtensionCatalogEntry) -> Unit,
     onReviewExecution: (String) -> Unit,
+    externalApprovals: Set<NovelExtensionCatalogEntry>,
+    onRevokeInstallation: (NovelExtensionCatalogEntry) -> Unit,
 ) {
     if (work.busy) item(key = "novel-catalog-progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
     val error = work.error ?: MR.strings.novel_repositories_refresh_error.takeIf {
@@ -56,7 +57,7 @@ internal fun LazyListScope.novelCatalogRows(
             (available + blocked).sortedBy { row -> row.displayName().lowercase() }
         },
     )
-    val busy = install.busy || install.phase in pendingPhases
+    val busy = install.busy || install.externalPrompt != null || install.phase in pendingPhases
     sections.forEachIndexed { index, (title, rows) ->
         if (rows.isEmpty()) return@forEachIndexed
         item(key = "novel-section-$index") {
@@ -68,14 +69,15 @@ internal fun LazyListScope.novelCatalogRows(
         }
         items(rows, key = { "novel:${it.repository.url}:${it.entry.packageName}" }) { row ->
             val status = catalogRowState(row.entry, installedFacts[row.entry.packageName])
-            val eligible = row.repository.official && canInstall(row.entry)
-            val isTarget = row.repository.official && install.catalogTarget == row.entry.packageName
+            val eligible = canInstall(row)
+            val expectedOrigin = row.repository.url.takeUnless { row.repository.official }
+            val isTarget = install.catalogTarget == row.entry.packageName && install.catalogTargetRepository == expectedOrigin
             val fraction = install.downloadFraction.takeIf { isTarget }
             val installing = isTarget && fraction == null && (install.busy || install.phase in activeInstallPhases) &&
                 (status != NovelCatalogRowState.INSTALLED || install.phase in activeInstallPhases)
             val failed = isTarget && install.error != null && install.phase != NovelInstallPhase.CANCELLED
             val operation = install.operationId?.takeIf {
-                eligible && install.operationPackage == row.entry.packageName &&
+                eligible && (row.repository.official || isTarget) && install.operationPackage == row.entry.packageName &&
                     install.operationVersion == (installedFacts[row.entry.packageName] as? NovelInstalledRead.Present)
                         ?.facts?.longVersionCode && install.phase in installedPhases
             }
@@ -97,9 +99,23 @@ internal fun LazyListScope.novelCatalogRows(
                         when {
                             fraction != null -> LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                             installing -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                            failed -> Text(stringResource(MR.strings.novel_install_failed), color = MaterialTheme.colorScheme.error)
+                            failed -> Text(
+                                stringResource(
+                                    when (install.error) {
+                                        "EXTERNAL_IDENTITY" -> MR.strings.novel_external_identity_error
+                                        "EXTERNAL_REVOKE_FAILED" -> MR.strings.novel_external_revoke_error
+                                        else -> MR.strings.novel_install_failed
+                                    },
+                                ),
+                                color = MaterialTheme.colorScheme.error,
+                            )
                             status == NovelCatalogRowState.BLOCKED && row.entry.packageName in installedFacts -> {
                                 Text(stringResource(MR.strings.novel_install_identity_unavailable))
+                            }
+                        }
+                        if (row in externalApprovals) {
+                            TextButton(onClick = { onRevokeInstallation(row) }, enabled = !busy) {
+                                Text(stringResource(MR.strings.novel_external_revoke))
                             }
                         }
                     }
@@ -121,7 +137,7 @@ internal fun LazyListScope.novelCatalogRows(
                                 status == NovelCatalogRowState.UPDATE -> MR.strings.ext_update
                                 else -> MR.strings.ext_install
                             }
-                            TextButton(onClick = { onInstall(row.entry) }, enabled = !busy) { Text(stringResource(label)) }
+                            TextButton(onClick = { onInstall(row) }, enabled = !busy) { Text(stringResource(label)) }
                         }
                     }
                 },

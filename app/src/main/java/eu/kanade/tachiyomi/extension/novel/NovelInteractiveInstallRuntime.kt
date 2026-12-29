@@ -34,6 +34,16 @@ internal object NovelInteractiveInstallRuntime {
         }
     }
 
+    /**
+     * Explicit restart-recovery entry for orchestration. A persisted phase is never a continuable
+     * operation: this only ends provably-safe operations retryably, keeps submitted operations
+     * awaiting their recorded evidence, and re-observes recorded success against fresh package
+     * facts. It never resumes staging, replays a submit, relaunches a confirmation intent or grants
+     * execution, and it leaves [status] semantics unchanged.
+     */
+    fun recoverFromRestart(context: Context, operationId: String): NovelInstallOutcome =
+        get(context).recoverFromRestart(operationId)
+
     fun authorizeExecution(
         context: Context,
         operationId: String,

@@ -17,6 +17,7 @@ internal class NovelAndroidInstallBridge private constructor(
     private val sdk: Int,
     private val experiment: NovelInstallExperiment?,
     private val activation: NovelInstallActivation?,
+    private val acceptExternal: Boolean = false,
 ) : NovelInstallSessionBridge {
     constructor(context: Context, sdk: Int = Build.VERSION.SDK_INT) : this(context, sdk, null, null)
 
@@ -33,6 +34,10 @@ internal class NovelAndroidInstallBridge private constructor(
 
     override fun hasInstallPermission(): Boolean = context.packageManager.canRequestPackageInstalls()
 
+    private fun permits(record: NovelInstallRecord): Boolean =
+        experiment?.permits(record) == true || activation?.permits(record) == true ||
+            (acceptExternal && activation?.active == true && NovelExternalInstallAuthority.permits(context, record))
+
     internal fun sessionParams(record: NovelInstallRecord): PackageInstaller.SessionParams {
         require(record.priorAbsent && record.explicitInstallConsent)
         return PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -46,7 +51,7 @@ internal class NovelAndroidInstallBridge private constructor(
 
     @Synchronized
     override fun createSession(record: NovelInstallRecord): Int {
-        require(experiment?.permits(record) == true || activation?.permits(record) == true)
+        require(permits(record))
         val id = context.packageManager.packageInstaller.createSession(sessionParams(record))
         require(id >= 0 && id !in bindings)
         bindings[id] = Binding(record.copy(currentSigners = record.currentSigners.toSet()))
@@ -92,14 +97,14 @@ internal class NovelAndroidInstallBridge private constructor(
         val id = record.sessionId ?: return NovelInstallDispatch.DISABLED
         val binding = bindings[id] ?: return NovelInstallDispatch.DISABLED
         val original = binding.record
-        val valid = (experiment?.permits(record) == true || activation?.permits(record) == true) && record.commitRequested &&
+        val valid = record.commitRequested &&
             record.phase == NovelInstallPhase.COMMITTING && record.operationId == original.operationId &&
             record.nonce == original.nonce && record.packageName == original.packageName &&
             record.versionCode == original.versionCode && record.currentSigners == original.currentSigners &&
             record.artifactPath == original.artifactPath && record.artifactSize == original.artifactSize &&
             record.artifactSha256 == original.artifactSha256 && record.streamedSha256 == record.artifactSha256 &&
             !binding.committed && binding.receipt == NovelInstallStreamReceipt(record.artifactSize, record.artifactSha256) &&
-            ownsSession(id, record.packageName)
+            ownsSession(id, record.packageName) && permits(record)
         if (!valid) return NovelInstallDispatch.DISABLED
         // Consume the receipt before touching Android, retaining only process-local cleanup ownership.
         bindings[id] = binding.copy(receipt = null, committed = true)
@@ -175,6 +180,7 @@ internal class NovelAndroidInstallBridge private constructor(
                     BuildConfig.S39_FIXTURE_SIGNERS.split(',').filter { it.isNotEmpty() }.toSet(),
                 ),
                 NovelInstallActivation.official(app),
+                acceptExternal = true,
             )
         }
 

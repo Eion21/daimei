@@ -9,6 +9,7 @@ internal data class NovelExtensionRepository(val url: String, val official: Bool
 internal data class NovelExtensionCatalogEntry(
     val repository: NovelExtensionRepository,
     val entry: NovelDistributionEntry,
+    val catalogIdentity: String = "",
 )
 
 /** Combined view over every configured repository after [NovelExtensionRepositories.refreshCatalog]. */
@@ -170,7 +171,7 @@ internal class NovelExtensionRepositories(
         repository: NovelExtensionRepository,
     ): List<NovelExtensionCatalogEntry>? {
         if (catalog.entries.any { !NovelDistributionCatalogCodec.isValidExpectation(it) }) return null
-        return catalog.entries.map { NovelExtensionCatalogEntry(repository, it) }
+        return catalog.entries.map { NovelExtensionCatalogEntry(repository, it, catalog.repository) }
     }
 
     private fun persistOrRollBack(rollBack: () -> Unit) {

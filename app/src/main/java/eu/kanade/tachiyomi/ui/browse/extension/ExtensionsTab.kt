@@ -25,6 +25,9 @@ import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelCatalogInstallEffects
 import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelDistributionScreen
 import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelDistributionViewModel
 import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelExecutionDialog
+import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelExternalSignerDialog
+import eu.kanade.tachiyomi.ui.browse.extension.novel.NovelExternalRevokeDialog
+import eu.kanade.tachiyomi.extension.novel.NovelExtensionCatalogEntry
 import eu.kanade.tachiyomi.ui.browse.extension.novel.novelCatalogRows
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.novel.NovelInstalledRead
@@ -78,8 +81,23 @@ fun extensionsTab(
             ) {
                 value = installViewModel.observeCatalogPackages(packages)
             }
+            val catalogRows = catalog.catalog?.entries.orEmpty()
+            val externalApprovals by produceState(emptySet(), catalogRows, install.trustRevision) {
+                value = installViewModel.observeExternalApprovals(catalogRows)
+            }
+            var revokeRow by remember { mutableStateOf<NovelExtensionCatalogEntry?>(null) }
+            revokeRow?.let { row ->
+                NovelExternalRevokeDialog(
+                    row = row,
+                    onConfirm = { installViewModel.revokeExternalInstallation(row); revokeRow = null },
+                    onClose = { revokeRow = null },
+                )
+            }
             var executionOperation by remember { mutableStateOf<String?>(null) }
             NovelCatalogInstallEffects(installViewModel, install)
+            install.externalPrompt?.let { row ->
+                NovelExternalSignerDialog(row) { approved -> installViewModel.answerExternalSigner(row, approved) }
+            }
             executionOperation?.let { operation ->
                 NovelExecutionDialog(
                     onAccept = { installViewModel.authorizeExecution(operation, explicitConsent = true) },
@@ -137,9 +155,11 @@ fun extensionsTab(
                         state.searchQuery,
                         install,
                         installedFacts,
-                        installViewModel::canInstallFromCatalog,
-                        installViewModel::installFromOfficialCatalog,
+                        installViewModel::canInstallCatalogRow,
+                        installViewModel::installCatalogRow,
                         onReviewExecution = { executionOperation = it },
+                        externalApprovals = externalApprovals,
+                        onRevokeInstallation = { revokeRow = it },
                     )
                 },
             )

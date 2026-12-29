@@ -78,6 +78,13 @@ val copyFixtureExtensionExt = tasks.register<CopyFixtureExtensionExt>("copyFixtu
     outputDir.set(layout.buildDirectory.dir("fixture-extension-assets"))
 }
 
+// Only the disposable debug fixture is used to verify APK signatures in JVM tests.
+tasks.withType<Test>().configureEach {
+    dependsOn(copyFixtureExtensionExt)
+    systemProperty("daimei.signatureFixture", copyFixtureExtensionExt.flatMap { it.outputDir }.get()
+        .file("app.novel.extension.fixture.unregistered.ext").asFile.absolutePath)
+}
+
 android {
     namespace = "eu.kanade.tachiyomi"
 
@@ -292,6 +299,7 @@ baselineProfile {
 }
 
 dependencies {
+    implementation(libs.android.apksig)
     baselineProfile(projects.baselineProfile)
 
     implementation(projects.i18n)
@@ -532,10 +540,11 @@ androidComponents {
     }
 
     onVariants(selector().withBuildType("s39Qa")) { variant ->
+        val fixtureAbi = if (providers.gradleProperty("daimeiQaEmulatorX86_64").orNull == "true") "x86_64" else "arm64-v8a"
         // Keep the shared ABI configuration unchanged for ordinary debug/S28 and release.
         variant.outputs.forEach { output ->
             output.enabled.set(
-                output.filters.any { it.filterType.toString() == "ABI" && it.identifier == "arm64-v8a" },
+                output.filters.any { it.filterType.toString() == "ABI" && it.identifier == fixtureAbi },
             )
         }
     }

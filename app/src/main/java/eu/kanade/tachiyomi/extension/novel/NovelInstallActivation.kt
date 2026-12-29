@@ -58,6 +58,8 @@ internal class NovelInstallActivation private constructor(
             "app.novel.extension.jabrascan",
         )
 
+        fun isOfficialExtensionPackage(packageName: String): Boolean = packageName in OFFICIAL_PACKAGES
+
         fun official(context: Context): NovelInstallActivation {
             val app = context.applicationContext ?: context
             val active = runCatching {

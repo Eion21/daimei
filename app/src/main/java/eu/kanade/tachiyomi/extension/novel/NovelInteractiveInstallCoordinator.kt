@@ -394,6 +394,59 @@ internal class NovelInteractiveInstallCoordinator(
         }
     }
 
+    /** Ends a restart-recovery operation retryably. [cleanup] is best-effort only: every caller has
+     * already established its own safety evidence, so an un-abandonable orphan can never make the
+     * terminal state unsafe, and no privileged action is ever replayed here. */
+    private fun terminate(
+        r: NovelInstallRecord,
+        phase: NovelInstallPhase,
+        cleanup: Boolean = true,
+    ): NovelInstallOutcome {
+        if (cleanup) abandon(r)
+        requests.remove(r.operationId)
+        confirmations.remove(r.operationId)
+        val next = change(r, r.copy(phase = phase, failure = NovelInstallFailure.PROCESS_RESTART))
+            ?: return error(r.operationId, NovelInstallFailure.JOURNAL)
+        return outcome(next)
+    }
+
+    /**
+     * Explicit recovery of a journaled operation after the death of its process. A persisted phase is
+     * evidence of past progress, never of a still-continuable operation: this never resumes staging,
+     * never replays a submit, never relaunches a confirmation intent and never grants execution.
+     *
+     * - Failed and cancelled phases pass through unchanged. A live request stays in its current phase.
+     * - A recorded correlated success (including previously installed phases) is checked against fresh package facts and the
+     * existing identity checks and hold reconcile.
+     * - A pre-commit record (no commit ever requested) and a record with negative Android evidence
+     * end retryably (CANCELLED/FAILED), the only state that frees one fresh explicitly consented
+     * attempt through the existing hold renewal.
+     * - A submitted record without recorded evidence keeps awaiting its asynchronous result: this
+     * reports RECOVERY_REQUIRED and neither asserts installation nor permits a second commit.
+     * - A lost native confirmation (PENDING_USER_ACTION) ends retryably only when its session is
+     * provably abandonable, i.e. no user confirmation was consumed.
+     */
+    @Synchronized
+    fun recoverFromRestart(op: String): NovelInstallOutcome {
+        if (!bridge.controlledTestActivation) return disabled(op)
+        val r = read(op) ?: return error(op, NovelInstallFailure.JOURNAL)
+        if (r.phase == NovelInstallPhase.CANCELLED || r.phase == NovelInstallPhase.FAILED ||
+            r.phase == NovelInstallPhase.PRODUCTION_DISABLED
+        ) return outcome(r)
+        if (r.androidResult == NovelInstallCallbackStatus.SUCCESS) return observeInstalled(r)
+        if (op in requests || op in confirmations) return outcome(r)
+        if (!r.commitRequested) return terminate(r, NovelInstallPhase.CANCELLED)
+        if (r.androidResult == NovelInstallCallbackStatus.CANCELLED) return terminate(r, NovelInstallPhase.CANCELLED)
+        if (r.androidResult == NovelInstallCallbackStatus.FAILURE) return terminate(r, NovelInstallPhase.FAILED)
+        if (r.phase == NovelInstallPhase.PENDING_USER_ACTION && !r.actionPresented && abandon(r)) {
+            return terminate(r, NovelInstallPhase.CANCELLED, cleanup = false)
+        }
+        // Awaiting an asynchronous result (COMMITTING / PENDING_USER_ACTION / RECOVERY_REQUIRED
+        // without evidence): keep the record intact for its correlated callback; never assert
+        // installation and never allow a second commit without evidence.
+        return error(op, NovelInstallFailure.PROCESS_RESTART)
+    }
+
     @Synchronized
     fun reconcile(op: String): NovelInstallOutcome {
         if (!bridge.controlledTestActivation) return disabled(op)

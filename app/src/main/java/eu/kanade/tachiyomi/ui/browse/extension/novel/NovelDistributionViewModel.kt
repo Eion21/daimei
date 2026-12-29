@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,6 +17,7 @@ import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.novel.NovelAndroidInstallBridge
+import eu.kanade.tachiyomi.extension.novel.NovelApkInspector
 import eu.kanade.tachiyomi.extension.novel.NovelArtifactCancellation
 import eu.kanade.tachiyomi.extension.novel.NovelArtifactDownloadResult
 import eu.kanade.tachiyomi.extension.novel.NovelArtifactDownloader
@@ -29,6 +31,10 @@ import eu.kanade.tachiyomi.extension.novel.NovelInstalledPackageReader
 import eu.kanade.tachiyomi.extension.novel.NovelInstalledRead
 import eu.kanade.tachiyomi.extension.novel.NovelInstallOutcome
 import eu.kanade.tachiyomi.extension.novel.NovelInstallPhase
+import eu.kanade.tachiyomi.extension.novel.NovelExtensionCatalogEntry
+import eu.kanade.tachiyomi.extension.novel.NovelExternalApkEvidence
+import eu.kanade.tachiyomi.extension.novel.NovelExternalInstallAuthority
+import eu.kanade.tachiyomi.extension.novel.NovelExternalInstallDecision
 import eu.kanade.tachiyomi.extension.novel.NovelInteractiveInstallRuntime
 import eu.kanade.tachiyomi.extension.novel.NovelQuarantinedArtifact
 import eu.kanade.tachiyomi.source.novel.NovelSourceAdapter
@@ -56,6 +62,9 @@ internal data class NovelDistributionUiState(
     val error: String? = null,
     val progress: String? = null,
     val catalogTarget: String? = null,
+    val catalogTargetRepository: String? = null,
+    val externalPrompt: NovelExtensionCatalogEntry? = null,
+    val trustRevision: Int = 0,
     val downloadFraction: Float? = null,
     val preparedPackage: String? = null,
     val installEligible: Boolean = false,
@@ -76,6 +85,7 @@ internal data class NovelDistributionUiState(
 internal class NovelDistributionViewModel(
     context: Context,
     private val manager: ExtensionManager,
+    private val repositories: NovelRepositoryState,
 ) : ViewModel() {
     private val app = context.applicationContext ?: context
     private val preferences = app.getSharedPreferences("s39-distribution", Context.MODE_PRIVATE)
@@ -89,6 +99,8 @@ internal class NovelDistributionViewModel(
     val publicActive: Boolean = hostBridge.publicActivationActive
     val installerActive: Boolean = hostBridge.controlledTestActivation
     @Volatile private var liveCatalogOperation: String? = null
+    @Volatile private var waitingSigner: Pair<NovelExtensionCatalogEntry, NovelExternalApkEvidence>? = null
+    @Volatile private var armedSigner: NovelExternalApkEvidence? = null
 
     private val enrollment = NovelDistributionEnrollment(object : NovelDistributionEnrollment.Backend {
         override fun enrollAndFetch(repositoryUrl: String): NovelDistributionCatalog {
@@ -245,12 +257,12 @@ internal class NovelDistributionViewModel(
 
     /** Explicit click authorizes download and a request to Android, never execution. */
     fun installFromOfficialCatalog(entry: NovelDistributionEntry) {
-        if (state.value.busy || pendingOperation() || !publicActive || !isOfficial(entry)) return
+        if (state.value.busy || pendingOperation() || waitingSigner != null || !publicActive || !isOfficial(entry)) return
         if (state.value.phase == NovelInstallPhase.RECOVERY_REQUIRED) return
         val origin = officialCatalogArtifactOrigin(entry.url) ?: return
         cancellation = NovelArtifactCancellation()
         prepared = null
-        state.update { it.copy(catalogTarget = entry.packageName, downloadFraction = 0f) }
+        state.update { it.copy(catalogTarget = entry.packageName, catalogTargetRepository = null, downloadFraction = 0f) }
         runAction {
             try {
                 if (enrollment.install(entry, origin) == NovelDistributionEnrollment.Result.Denied) {
@@ -271,6 +283,107 @@ internal class NovelDistributionViewModel(
                 prepared = null
                 state.update { it.copy(progress = null, preparedPackage = null, downloadFraction = null) }
             }
+        }
+    }
+
+    fun canInstallCatalogRow(row: NovelExtensionCatalogEntry): Boolean = when {
+        row.repository.official -> canInstallFromCatalog(row.entry)
+        else -> (publicActive || (experimental && installEligible(row.entry))) &&
+            NovelExternalApkEvidence.artifactOrigin(row.repository, row.entry) != null
+    }
+
+    fun installCatalogRow(row: NovelExtensionCatalogEntry) {
+        if (row.repository.official) {
+            installFromOfficialCatalog(row.entry)
+            return
+        }
+        if (!canInstallCatalogRow(row) || !repositories.contains(row) || state.value.busy || pendingOperation() ||
+            state.value.phase == NovelInstallPhase.RECOVERY_REQUIRED || waitingSigner != null
+        ) return
+        val origin = NovelExternalApkEvidence.artifactOrigin(row.repository, row.entry) ?: return
+        cancellation = NovelArtifactCancellation()
+        prepared = null
+        state.update {
+            it.copy(catalogTarget = row.entry.packageName, catalogTargetRepository = row.repository.url, downloadFraction = 0f)
+        }
+        runAction {
+            try {
+                if (enrollment.install(row.entry, origin) == NovelDistributionEnrollment.Result.Denied) {
+                    state.update { it.copy(error = "EXTERNAL_IDENTITY") }
+                    return@runAction
+                }
+                val artifact = prepared?.second ?: return@runAction
+                val proof = NovelExternalApkEvidence.verify(
+                    row, artifact, NovelApkInspector(app, NovelInteractiveInstallRuntime.quarantineRoot(app)), Build.VERSION.SDK_INT,
+                ) ?: run {
+                    state.update { it.copy(error = "EXTERNAL_IDENTITY") }
+                    return@runAction
+                }
+                if (!repositories.contains(row)) return@runAction
+                when (NovelExternalInstallAuthority.decision(app, proof)) {
+                    NovelExternalInstallDecision.Approved -> continueExternal(row, proof, approveSigner = false)
+                    NovelExternalInstallDecision.Review -> {
+                        waitingSigner = row to proof
+                        state.update { it.copy(externalPrompt = row) }
+                    }
+                    else -> state.update { it.copy(error = "EXTERNAL_IDENTITY") }
+                }
+            } finally {
+                cancellation = null
+                prepared = null
+                state.update { it.copy(progress = null, preparedPackage = null, downloadFraction = null) }
+            }
+        }
+    }
+
+    fun answerExternalSigner(row: NovelExtensionCatalogEntry, approved: Boolean) {
+        val (expected, proof) = waitingSigner ?: return
+        if (row != expected || state.value.busy) return
+        waitingSigner = null
+        state.update { it.copy(externalPrompt = null) }
+        if (approved) runAction { continueExternal(row, proof, approveSigner = true) }
+    }
+
+    private fun continueExternal(row: NovelExtensionCatalogEntry, proof: NovelExternalApkEvidence, approveSigner: Boolean) {
+        if (!canInstallCatalogRow(row) || pendingOperation() || state.value.phase == NovelInstallPhase.RECOVERY_REQUIRED ||
+            !NovelExternalInstallAuthority.arm(app, proof, approveSigner) { repositories.contains(row) }
+        ) {
+            state.update { it.copy(error = "EXTERNAL_IDENTITY") }
+            return
+        }
+        armedSigner = proof
+        state.update { it.copy(trustRevision = it.trustRevision + 1) }
+        continueCatalogArtifact(proof.artifact, proof.entry)
+    }
+
+    private fun continueCatalogArtifact(artifact: NovelQuarantinedArtifact, entry: NovelDistributionEntry) {
+        val coordinator = NovelInteractiveInstallRuntime.get(app)
+        val outcome = coordinator.begin(artifact, entry, true)
+        liveCatalogOperation = outcome.operationId
+        updateOutcome(outcome)
+        if (outcome.phase == NovelInstallPhase.STAGED) {
+            updateOutcome(coordinator.submit(requireNotNull(outcome.operationId)))
+        }
+    }
+
+    suspend fun observeExternalApprovals(rows: List<NovelExtensionCatalogEntry>): Set<NovelExtensionCatalogEntry> =
+        withContext(Dispatchers.IO) {
+            rows.filterTo(mutableSetOf()) { !it.repository.official && NovelExternalInstallAuthority.hasApproval(app, it) }
+        }
+
+    fun revokeExternalInstallation(row: NovelExtensionCatalogEntry) {
+        if (!canInstallCatalogRow(row) || !repositories.contains(row) || pendingOperation() ||
+            state.value.phase == NovelInstallPhase.RECOVERY_REQUIRED || waitingSigner != null
+        ) return
+        runAction {
+            if (!repositories.contains(row) || !NovelExternalInstallAuthority.revoke(app, row)) {
+                state.update {
+                    it.copy(catalogTarget = row.entry.packageName, catalogTargetRepository = row.repository.url,
+                        error = "EXTERNAL_REVOKE_FAILED", trustRevision = it.trustRevision + 1)
+                }
+                return@runAction
+            }
+            state.update { it.copy(trustRevision = it.trustRevision + 1) }
         }
     }
 
@@ -387,6 +500,14 @@ internal class NovelDistributionViewModel(
     }
 
     private fun updateOutcome(outcome: NovelInstallOutcome) {
+        if (outcome.phase !in setOf(
+                NovelInstallPhase.PREPARING, NovelInstallPhase.PERMISSION_REQUIRED, NovelInstallPhase.STAGED,
+                NovelInstallPhase.COMMITTING, NovelInstallPhase.PENDING_USER_ACTION,
+            )
+        ) {
+            armedSigner?.let(NovelExternalInstallAuthority::clear)
+            armedSigner = null
+        }
         if (outcome.operationId == null) {
             state.update { it.copy(error = outcome.failure?.name,
                 phase = if (it.operationId == null) outcome.phase else it.phase,
@@ -410,6 +531,7 @@ internal class NovelDistributionViewModel(
     }
 
     override fun onCleared() {
+        armedSigner?.let(NovelExternalInstallAuthority::clear)
         cancellation?.cancel()
         downloader?.close()
         super.onCleared()

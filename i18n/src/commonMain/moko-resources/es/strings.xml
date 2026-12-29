@@ -16,6 +16,14 @@
     <string name="novel_install_sources_message">¿Querés permitir que esta extensión instalada ejecute código dentro de Daimei en esta sesión? Instalarla no habilita sus fuentes.</string>
     <string name="novel_install_installed">Instalada</string>
     <string name="novel_install_failed">No se pudo completar la instalación de la extensión.</string>
+    <string name="novel_external_trust_title">¿Confiar en esta extensión?</string>
+    <string name="novel_external_trust_message">Daimei verificó la firma del APK de %1$s, de %2$s. Eso no garantiza que su código sea seguro. Al aceptar, recordás esta firma para el repositorio y paquete; no habilitás sus fuentes.</string>
+    <string name="novel_external_trust_install">Confiar e instalar</string>
+    <string name="novel_external_identity_error">No se pudo verificar esta extensión con el repositorio y la firma aprobados.</string>
+    <string name="novel_external_revoke">Revocar confianza de instalación</string>
+    <string name="novel_external_revoke_message">¿Bloquear futuras instalaciones y actualizaciones de %1$s desde este repositorio? Esto no la desinstala ni cambia el permiso de sus fuentes para ejecutarse.</string>
+    <string name="novel_external_revoke_confirm">Revocar</string>
+    <string name="novel_external_revoke_error">No se pudo confirmar la revocación de la confianza de instalación.</string>
     <string name="novel_install_identity_unavailable">Android no pudo confirmar un paquete instalado compatible.</string>
     <string name="novel_catalog_query_hint">Consulta temporal; no se guarda ningún repositorio.</string>
     <string name="novel_catalog_legacy_repository_unsupported">Los enlaces de repositorios manga heredados no son compatibles.</string>

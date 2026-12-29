@@ -83,7 +83,7 @@ internal class NovelExtensionRepositoriesTest {
         val added = repositories.addExternalRepository(EXTERNAL_URL, explicitConsent = true) as AddResult.Added
 
         assertEquals(external, added.repository)
-        assertEquals(listOf(NovelExtensionCatalogEntry(external, catalog.entries.single())), added.entries)
+        assertEquals(listOf(NovelExtensionCatalogEntry(external, catalog.entries.single(), "test")), added.entries)
         assertSame(catalog.entries.single(), added.entries.single().entry)
         assertEquals(listOf(EXTERNAL_URL), fetcher.calls)
         assertEquals(listOf(listOf(EXTERNAL_URL)), storage.saved)
@@ -201,8 +201,8 @@ internal class NovelExtensionRepositoriesTest {
         assertEquals(listOf(officialUrl, EXTERNAL_URL), fetcher.calls)
         assertEquals(
             listOf(
-                NovelExtensionCatalogEntry(official, officialCatalog.entries.single()),
-                NovelExtensionCatalogEntry(external, externalCatalog.entries.single()),
+                NovelExtensionCatalogEntry(official, officialCatalog.entries.single(), "test"),
+                NovelExtensionCatalogEntry(external, externalCatalog.entries.single(), "test"),
             ),
             refreshed.entries,
         )
@@ -229,7 +229,7 @@ internal class NovelExtensionRepositoriesTest {
         val refreshed = repositories.refreshCatalog()
 
         assertEquals(listOf(officialUrl, EXTERNAL_URL, SECOND_URL), fetcher.calls)
-        assertEquals(listOf(NovelExtensionCatalogEntry(official, officialCatalog.entries.single())), refreshed.entries)
+        assertEquals(listOf(NovelExtensionCatalogEntry(official, officialCatalog.entries.single(), "test")), refreshed.entries)
         assertEquals(listOf(external, second), refreshed.failedRepositories)
     }
 

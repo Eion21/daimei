@@ -18,6 +18,14 @@
     <string name="novel_install_sources_message">Allow this installed extension to run code inside Daimei for this session? Installing an extension alone does not enable its sources.</string>
     <string name="novel_install_installed">Installed</string>
     <string name="novel_install_failed">Could not complete extension installation.</string>
+    <string name="novel_external_trust_title">Trust this extension?</string>
+    <string name="novel_external_trust_message">Daimei verified the APK signature of %1$s from %2$s. This does not mean its code is safe. Approving remembers the verified signer for this repository and package; it does not enable sources.</string>
+    <string name="novel_external_trust_install">Trust and install</string>
+    <string name="novel_external_identity_error">Could not verify this extension against its approved repository and signing identity.</string>
+    <string name="novel_external_revoke">Revoke installation trust</string>
+    <string name="novel_external_revoke_message">Block future installs and updates for %1$s from this repository? This does not uninstall it or change whether its sources can run.</string>
+    <string name="novel_external_revoke_confirm">Revoke</string>
+    <string name="novel_external_revoke_error">Could not confirm that installation trust was revoked.</string>
     <string name="novel_install_identity_unavailable">Android could not confirm a compatible installed package.</string>
     <string name="novel_catalog_query_hint">Temporary query; no repository is saved.</string>
     <string name="novel_catalog_legacy_repository_unsupported">Legacy manga repository links are not supported.</string>

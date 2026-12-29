@@ -6,6 +6,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.extension.novel.NovelExtensionCatalog
+import eu.kanade.tachiyomi.extension.novel.NovelExtensionCatalogEntry
 import eu.kanade.tachiyomi.extension.novel.NovelExtensionRepositories
 import eu.kanade.tachiyomi.extension.novel.NovelExtensionRepository
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,8 @@ internal class NovelRepositoryState(context: Context) {
         val configured: List<NovelExtensionRepository> = emptyList(),
         val catalog: NovelExtensionCatalog? = null,
     )
+
+    fun contains(row: NovelExtensionCatalogEntry): Boolean = mutableState.value.catalog?.entries?.contains(row) == true
 
     suspend fun refresh(force: Boolean = false) = transact {
         if (force || mutableState.value.catalog == null) {
